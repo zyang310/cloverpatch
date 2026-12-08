@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clover styles — from pastel to real</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;1,9..144,400&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; width: 1760px; height: 1200px; overflow: hidden; background: #f4efe3; font-family: 'Nunito', system-ui, sans-serif; color: #3d4a35">
+
+<canvas ref="{{setCanvas}}" role="img" aria-label="Six clover designs, each shown as a single clover and as a patch, from flat pastel to photoreal" style="position: absolute; left: 0; top: 0; width: 1760px; height: 1200px; z-index: 1"></canvas>
+
+<div style="position: absolute; left: 60px; top: 44px; z-index: 2">
+<div style="font-family: 'Fraunces', Georgia, serif; font-style: italic; font-size: 40px; line-height: 1.1; color: #34422c">Clover styles</div>
+<div style="margin-top: 8px; font-size: 16px; color: #6b7660">Six ways to draw the patch. Each shows one clover up close and a patch sample, from the most stylized to the most realistic.</div>
+</div>
+
+<div aria-hidden="true" style="position: absolute; left: 60px; top: 146px; width: 1640px; z-index: 2; display: flex; align-items: center; gap: 14px; font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #8a937e">
+<span>Stylized · pastel</span>
+<div style="flex: 1; height: 2px; border-radius: 1px; background: linear-gradient(90deg, #f3b9c6, #b9dfb6 45%, #3f7a2e)"></div>
+<span>Realistic</span>
+</div>
+
+<sc-for list="{{styles}}" as="s" hint-placeholder-count="6">
+<div style="position: absolute; left: {{s.x}}px; top: {{s.ly}}px; width: 520px; z-index: 2">
+<div style="display: flex; align-items: baseline; gap: 10px">
+<span style="font-size: 13px; font-weight: 700; color: #a3ab97">{{s.n}}</span>
+<span style="font-family: 'Fraunces', Georgia, serif; font-size: 23px; color: #34422c">{{s.name}}</span>
+<span style="margin-left: auto; display: flex; gap: 6px">
+<sc-for list="{{s.chips}}" as="c" hint-placeholder-count="4">
+<span aria-hidden="true" style="width: 16px; height: 16px; border-radius: 50%; background: {{c.color}}; box-shadow: inset 0 0 0 1px rgba(40, 50, 30, 0.12)"></span>
+</sc-for>
+</span>
+</div>
+<div style="margin-top: 6px; font-size: 14px; line-height: 1.45; color: #5f6a55">{{s.note}}</div>
+</div>
+</sc-for>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1760,&quot;height&quot;:1200}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.setCanvas = (el) => {
+      this.canvas = el;
+      if (el && !this.drawn) { this.drawn = true; this.draw(); }
+    };
+  }
+
+  /* ---------- layout ---------- */
+  cards() {
+    const info = [
+      { name: 'Paper sticker', note: 'Flat pastel shapes with a cream die-cut edge. Reads clearly at any size; the most toy-like of the six.', chips: ['#f4eee0', '#b9e0b4', '#9ccfa8', '#7fb592'] },
+      { name: 'Riso print', note: 'Two soft inks, halftone shading and a slightly off-register pink pass, like an old picture book.', chips: ['#f4ecd9', '#4f9e8a', '#f08fa8', '#2f7466'] },
+      { name: 'Watercolour', note: 'Layered washes that pool at the edges on textured paper. Soft and dreamy; every leaf comes out a little different.', chips: ['#f6f1e6', '#a6cf9a', '#8fc29a', '#e9b7bd'] },
+      { name: 'Soft clay', note: 'Rounded, lit pastel forms with a crease down each leaflet. Tactile, and suits the pressing interaction.', chips: ['#d6e8cc', '#b0e0b0', '#8fd0a0', '#5f9e76'] },
+      { name: 'Illustrated (current)', note: 'What the patch uses now: shaded leaflets with a pale chevron, fine veins and soft shadows.', chips: ['#3a5c27', '#80b04e', '#a6ca70', '#e6f0d4'] },
+      { name: 'Botanical real', note: 'Sunlit greens with a silvery chevron and fine veins, over a light, warm olive ground with soft pools of sunlight.', chips: ['#7d8a5a', '#7aa356', '#9ab873', '#ecf2de'] },
+    ];
+    return info.map((s, i) => {
+      const col = i % 3, row = Math.floor(i / 3);
+      const x = 60 + col * 560, y = 190 + row * 500;
+      return Object.assign({}, s, { n: '0' + (i + 1), x, y, ly: y + 356, chips: s.chips.map((c) => ({ color: c })) });
+    });
+  }
+  renderVals() { return { setCanvas: this.setCanvas, styles: this.cards() }; }
+
+  /* ---------- helpers ---------- */
+  rand(seed) {
+    let s = ((seed * 2654435761) >>> 0) || 1;
+    return () => { s = (s ^ (s << 13)) >>> 0; s = (s ^ (s >>> 17)) >>> 0; s = (s ^ (s << 5)) >>> 0; return s / 4294967296; };
+  }
+  rgb(h) { return [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); }
+  mixc(a, b, k) { return a.map((v, i) => Math.round(v + (b[i] - v) * k)); }
+  css(c, a) { return a == null ? 'rgb(' + c.join(',') + ')' : 'rgba(' + c.join(',') + ',' + a + ')'; }
+  // the leaflet outline: base at the origin, notched tip at y = -1 (heart shape)
+  leafPath(x) {
+    x.beginPath();
+    x.moveTo(0, 0);
+    x.bezierCurveTo(-0.2, -0.1, -0.6, -0.42, -0.54, -0.76);
+    x.bezierCurveTo(-0.48, -1.0, -0.14, -1.05, 0, -0.91);
+    x.bezierCurveTo(0.14, -1.05, 0.48, -1.0, 0.54, -0.76);
+    x.bezierCurveTo(0.6, -0.42, 0.2, -0.1, 0, 0);
+    x.closePath();
+  }
+  leafPts() {
+    if (this._pts) return this._pts;
+    const segs = [[[0, 0], [-0.2, -0.1], [-0.6, -0.42], [-0.54, -0.76]], [[-0.54, -0.76], [-0.48, -1.0], [-0.14, -1.05], [0, -0.91]],
+      [[0, -0.91], [0.14, -1.05], [0.48, -1.0], [0.54, -0.76]], [[0.54, -0.76], [0.6, -0.42], [0.2, -0.1], [0, 0]]];
+    const pts = [];
+    for (const s of segs) for (let i = 0; i < 16; i++) {
+      const t = i / 16, u = 1 - t;
+      pts.push([0, 1].map((k) => u * u * u * s[0][k] + 3 * u * u * t * s[1][k] + 3 * u * t * t * s[2][k] + t * t * t * s[3][k]));
+    }
+    return (this._pts = pts);
+  }
+  // a hand-made, slightly irregular version of the leaflet outline
+  wobblyPath(x, amp, r) {
+    const pts = this.leafPts(), p1 = r() * 6.28, p2 = r() * 6.28, n = pts.length;
+    x.beginPath();
+    pts.forEach(([px, py], i) => {
+      const t = i / n, k = 1 + amp * (Math.sin(t * 6.28 * 3 + p1) * 0.6 + Math.sin(t * 6.28 * 7 + p2) * 0.4) * Math.min(1, Math.hypot(px, py) * 3);
+      i ? x.lineTo(px * k, py * k) : x.moveTo(px * k, py * k);
+    });
+    x.closePath();
+  }
+  leaves(r, n = 3) {
+    const a0 = r() * 360, out = [];
+    for (let i = 0; i < n; i++) out.push({ a: (a0 + (360 / n) * i + r() * 16 - 8) * Math.PI / 180, ls: 0.88 + r() * 0.12, ws: 0.92 + r() * 0.12 });
+    return out;
+  }
+  // run fn once per leaflet with the canvas transformed into leaflet space
+  eachLeaf(x, cx, cy, L, lvs, fn) {
+    lvs.forEach((lf, i) => { x.save(); x.translate(cx, cy); x.rotate(lf.a); x.scale(lf.ws * L, lf.ls * L); fn(lf, i); x.restore(); });
+  }
+  specks(x, X, Y, W, H, n, col, r, size = 1.6) {
+    x.fillStyle = col;
+    for (let i = 0; i < n; i++) x.fillRect(X + r() * W, Y + r() * H, 0.5 + r() * size, 0.5 + r() * size);
+  }
+  scatter(r, W, H, n, minD) {
+    const pts = [];
+    for (let tries = 0; pts.length < n && tries < n * 40; tries++) {
+      const p = [r() * (W + 40) - 20, r() * (H + 40) - 20];
+      if (pts.every((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) > minD)) pts.push(p);
+    }
+    return pts;
+  }
+
+  /* ---------- 01 paper sticker ---------- */
+  sticker(x, cx, cy, L, r) {
+    const lvs = this.leaves(r), pal = ['#b9e0b4', '#a8d8b0', '#9ccfa8', '#c4e5bd'], fill = pal[Math.floor(r() * pal.length)];
+    const d = this.dpr;
+    x.save();
+    x.shadowColor = 'rgba(86,112,74,0.28)'; x.shadowBlur = L * 0.12 * d; x.shadowOffsetY = L * 0.06 * d;
+    this.eachLeaf(x, cx, cy, L * 1.1, lvs, () => { x.scale(1.06, 1); this.leafPath(x); x.fillStyle = '#fffaf0'; x.fill(); });
+    x.restore();
+    this.eachLeaf(x, cx, cy, L, lvs, () => {
+      this.leafPath(x); x.fillStyle = fill; x.fill();
+      x.save(); x.clip();
+      x.fillStyle = 'rgba(255,255,255,0.32)'; x.beginPath(); x.ellipse(-0.22, -0.66, 0.2, 0.13, -0.5, 0, 6.29); x.fill();
+      x.fillStyle = 'rgba(70,120,90,0.16)'; x.beginPath(); x.moveTo(-0.42, -0.66); x.quadraticCurveTo(0, -0.2, 0.42, -0.66); x.quadraticCurveTo(0, -0.36, -0.42, -0.66); x.fill();
+      x.restore();
+    });
+    x.fillStyle = '#fffaf0'; x.beginPath(); x.arc(cx, cy, L * 0.07, 0, 6.29); x.fill();
+  }
+  stickerGround(x, X, Y, W, H, r, hero) {
+    x.fillStyle = hero ? '#f4eee0' : '#e3ecd5'; x.fillRect(X, Y, W, H);
+    x.fillStyle = hero ? 'rgba(185,210,170,0.35)' : 'rgba(255,255,255,0.45)';
+    for (let i = 0; i < (hero ? 40 : 70); i++) { x.beginPath(); x.arc(X + r() * W, Y + r() * H, 1.4 + r() * 1.4, 0, 6.29); x.fill(); }
+  }
+
+  /* ---------- 02 riso print ---------- */
+  riso(x, cx, cy, L, r) {
+    const lvs = this.leaves(r), mis = [L * 0.05, -L * 0.035];
+    x.save(); x.globalCompositeOperation = 'multiply';
+    // pink pass, slightly off register
+    this.eachLeaf(x, cx + mis[0], cy + mis[1], L, lvs, () => {
+      this.leafPath(x); x.strokeStyle = 'rgba(240,143,168,0.9)'; x.lineWidth = 0.05; x.stroke();
+      x.fillStyle = 'rgba(240,143,168,0.45)'; x.beginPath(); x.moveTo(-0.36, -0.62); x.quadraticCurveTo(0, -0.26, 0.36, -0.62); x.quadraticCurveTo(0, -0.42, -0.36, -0.62); x.fill();
+    });
+    // green pass: flat ink plus halftone shading toward the base
+    this.eachLeaf(x, cx, cy, L, lvs, (lf) => {
+      this.leafPath(x); x.fillStyle = 'rgba(92,170,148,0.6)'; x.fill();
+      x.save(); x.clip();
+      const s = 0.075; x.fillStyle = 'rgba(52,128,110,0.6)';
+      for (let gy = -1.1; gy < 0.05; gy += s) for (let gx = -0.6; gx < 0.6; gx += s) {
+        const ox = (Math.round(gy / s) % 2) * s / 2, rad = s * 0.46 * Math.pow(Math.max(0, Math.min(1, (gy + 0.7) / 0.7)), 1.4) * (0.6 + 0.4 * Math.abs(gx + ox) / 0.6);
+        if (rad < 0.004) continue;
+        x.beginPath(); x.arc(gx + ox, gy, rad, 0, 6.29); x.fill();
+      }
+      x.restore();
+    });
+    x.restore();
+  }
+  risoGround(x, X, Y, W, H, r, hero) {
+    x.fillStyle = '#f4ecd9'; x.fillRect(X, Y, W, H);
+    if (!hero) {
+      x.save(); x.globalCompositeOperation = 'multiply'; x.fillStyle = 'rgba(79,158,138,0.22)';
+      for (let gy = Y; gy < Y + H; gy += 7) for (let gx = X + ((gy / 7) % 2) * 3.5; gx < X + W; gx += 7) { x.beginPath(); x.arc(gx, gy, 1.6, 0, 6.29); x.fill(); }
+      x.restore();
+    }
+  }
+  risoFinish(x, X, Y, W, H, r) {
+    this.specks(x, X, Y, W, H, 900, 'rgba(244,236,217,0.55)', r, 1.2);
+    this.specks(x, X, Y, W, H, 260, 'rgba(60,70,60,0.12)', r, 1);
+  }
+
+  /* ---------- 03 watercolour ---------- */
+  water(x, cx, cy, L, r) {
+    const lvs = this.leaves(r), pal = [[143, 194, 154], [166, 207, 154], [155, 199, 168], [183, 212, 154], [134, 186, 140]];
+    x.save(); x.globalCompositeOperation = 'multiply';
+    this.eachLeaf(x, cx, cy, L, lvs, () => {
+      const c = pal[Math.floor(r() * pal.length)];
+      for (let p = 0; p < 4; p++) {
+        x.save(); x.translate((r() - 0.5) * 0.05, (r() - 0.5) * 0.05); const k = 0.95 + r() * 0.09; x.scale(k, k);
+        this.wobblyPath(x, 0.035, r); x.fillStyle = this.css(c, 0.22); x.fill(); x.restore();
+      }
+      // pigment pooling at the edge
+      this.wobblyPath(x, 0.03, r); x.strokeStyle = this.css(this.mixc(c, [40, 80, 60], 0.35), 0.28); x.lineWidth = 0.035; x.stroke();
+      if (r() < 0.45) { const g = x.createRadialGradient(0, -0.2, 0, 0, -0.2, 0.5); g.addColorStop(0, 'rgba(233,170,180,0.3)'); g.addColorStop(1, 'rgba(233,170,180,0)'); this.leafPath(x); x.fillStyle = g; x.fill(); }
+    });
+    x.restore();
+    // lifted paint for the pale chevron
+    this.eachLeaf(x, cx, cy, L, lvs, () => {
+      x.fillStyle = 'rgba(246,241,230,0.24)'; x.beginPath(); x.moveTo(-0.38, -0.62); x.quadraticCurveTo(0, -0.24, 0.38, -0.62); x.quadraticCurveTo(0, -0.4, -0.38, -0.62); x.fill();
+    });
+  }
+  waterGround(x, X, Y, W, H, r, hero) {
+    x.fillStyle = '#f6f1e6'; x.fillRect(X, Y, W, H);
+    if (!hero) {
+      x.save(); x.globalCompositeOperation = 'multiply';
+      for (let i = 0; i < 14; i++) {
+        const gx = X + r() * W, gy = Y + r() * H, rr = 50 + r() * 70, g = x.createRadialGradient(gx, gy, 0, gx, gy, rr);
+        g.addColorStop(0, 'rgba(176,206,160,0.35)'); g.addColorStop(0.7, 'rgba(176,206,160,0.16)'); g.addColorStop(1, 'rgba(176,206,160,0)');
+        x.fillStyle = g; x.fillRect(gx - rr, gy - rr, rr * 2, rr * 2);
+      }
+      x.restore();
+    }
+  }
+  waterFinish(x, X, Y, W, H, r) { this.specks(x, X, Y, W, H, 1400, 'rgba(120,110,90,0.07)', r, 1.4); this.specks(x, X, Y, W, H, 700, 'rgba(255,255,255,0.25)', r, 1.2); }
+
+  /* ---------- 04 soft clay ---------- */
+  clay(x, cx, cy, L, r) {
+    const lvs = this.leaves(r), pal = ['#9fd8a8', '#8fd0a0', '#b0e0b0', '#a4d6b8', '#98d4a0'], base = this.rgb(pal[Math.floor(r() * pal.length)]);
+    const d = this.dpr;
+    x.save();
+    x.shadowColor = 'rgba(60,96,64,0.34)'; x.shadowBlur = L * 0.22 * d; x.shadowOffsetX = L * 0.06 * d; x.shadowOffsetY = L * 0.12 * d;
+    this.eachLeaf(x, cx, cy, L, lvs, () => { this.leafPath(x); x.fillStyle = this.css(base); x.fill(); });
+    x.restore();
+    this.eachLeaf(x, cx, cy, L, lvs, (lf) => {
+      // light from the upper left, in leaflet space
+      const lx = -Math.cos(lf.a) * 0.3 - Math.sin(lf.a) * 0.3, ly = -0.62 + (Math.sin(lf.a) * 0.3 - Math.cos(lf.a) * 0.3) * 0.4;
+      const g = x.createRadialGradient(lx * 0.6, ly, 0.02, 0, -0.5, 0.75);
+      g.addColorStop(0, this.css(this.mixc(base, [255, 255, 246], 0.55)));
+      g.addColorStop(0.45, this.css(base));
+      g.addColorStop(1, this.css(this.mixc(base, [52, 100, 70], 0.32)));
+      this.leafPath(x); x.fillStyle = g; x.fill();
+      x.save(); x.clip();
+      x.lineCap = 'round';
+      x.strokeStyle = 'rgba(48,96,64,0.3)'; x.lineWidth = 0.05; x.beginPath(); x.moveTo(0, -0.04); x.lineTo(0, -0.86); x.stroke();
+      x.strokeStyle = 'rgba(255,255,246,0.5)'; x.lineWidth = 0.03; x.beginPath(); x.moveTo(-0.045, -0.08); x.lineTo(-0.045, -0.84); x.stroke();
+      x.fillStyle = 'rgba(255,255,250,0.5)'; x.beginPath(); x.ellipse(lx * 0.5 - 0.1, -0.7, 0.13, 0.07, -0.6, 0, 6.29); x.fill();
+      x.restore();
+    });
+    x.fillStyle = this.css(this.mixc(base, [52, 100, 70], 0.4)); x.beginPath(); x.arc(cx, cy, L * 0.06, 0, 6.29); x.fill();
+  }
+  clayGround(x, X, Y, W, H, r, hero) {
+    const g = x.createLinearGradient(X, Y, X + W, Y + H);
+    g.addColorStop(0, hero ? '#e6efdc' : '#d6e8cc'); g.addColorStop(1, hero ? '#d3e3c6' : '#bed6b0');
+    x.fillStyle = g; x.fillRect(X, Y, W, H);
+  }
+
+  /* ---------- 05 illustrated (the current patch) ---------- */
+  illus(x, cx, cy, L, r, shade = 0) {
+    const greens = ['#80b04e', '#8fbb5b', '#9bc364', '#88b554', '#a6ca70', '#7aab4c', '#94be5e'];
+    let base = this.rgb(greens[Math.floor(r() * greens.length)]);
+    base = this.mixc(base, [30, 54, 20], shade);
+    const lvs = this.leaves(r).map((lf) => Object.assign(lf, { mark: 0.26 + r() * 0.22 }));
+    const d = this.dpr;
+    x.save();
+    x.shadowColor = 'rgba(14,26,8,0.55)'; x.shadowBlur = L * 0.18 * d; x.shadowOffsetX = L * 0.08 * d; x.shadowOffsetY = L * 0.12 * d;
+    this.eachLeaf(x, cx, cy, L, lvs, () => { this.leafPath(x); x.fillStyle = this.css(base); x.fill(); });
+    x.restore();
+    this.eachLeaf(x, cx, cy, L, lvs, (lf) => {
+      this.leafPath(x);
+      const g = x.createLinearGradient(0, 0, 0, -1);
+      g.addColorStop(0, this.css(this.mixc(base, [26, 46, 16], 0.36))); g.addColorStop(0.55, this.css(base)); g.addColorStop(1, this.css(this.mixc(base, [228, 238, 196], 0.14)));
+      x.fillStyle = g; x.fill();
+      const face = 0.707 * (Math.cos(lf.a) - Math.sin(lf.a));
+      x.fillStyle = face > 0 ? 'rgba(255,250,222,' + (0.12 * face).toFixed(3) + ')' : 'rgba(18,32,12,' + (-0.18 * face).toFixed(3) + ')'; x.fill();
+      x.save(); x.clip();
+      x.beginPath(); x.moveTo(-0.4, -0.6); x.quadraticCurveTo(0, -0.24, 0.4, -0.6); x.quadraticCurveTo(0, -0.37, -0.4, -0.6); x.closePath();
+      x.fillStyle = 'rgba(232,242,214,' + lf.mark.toFixed(2) + ')'; x.fill();
+      x.lineCap = 'round'; x.strokeStyle = 'rgba(232,242,210,0.3)'; x.lineWidth = 0.018;
+      x.beginPath(); x.moveTo(0, -0.04); x.lineTo(0, -0.88); x.stroke();
+      x.strokeStyle = 'rgba(22,42,14,0.16)'; x.lineWidth = 0.012;
+      for (let k = 1; k <= 5; k++) {
+        const y0 = -0.08 - k * 0.14;
+        x.beginPath(); x.moveTo(0, y0); x.quadraticCurveTo(-0.22, y0 - 0.04, -0.52, y0 - 0.18 + k * 0.012); x.stroke();
+        x.beginPath(); x.moveTo(0, y0); x.quadraticCurveTo(0.22, y0 - 0.04, 0.52, y0 - 0.18 + k * 0.012); x.stroke();
+      }
+      x.restore();
+      this.leafPath(x); x.strokeStyle = 'rgba(22,42,14,0.42)'; x.lineWidth = 0.028; x.stroke();
+    });
+    x.fillStyle = this.css(this.mixc(base, [20, 36, 14], 0.55)); x.beginPath(); x.arc(cx, cy, L * 0.05, 0, 6.29); x.fill();
+  }
+  illusGround(x, X, Y, W, H, r) {
+    x.fillStyle = '#3a5c27'; x.fillRect(X, Y, W, H);
+    this.specks(x, X, Y, W, H, 260, 'rgba(18,30,12,0.35)', r, 3);
+  }
+
+  /* ---------- 06 botanical real ---------- */
+  real(x, cx, cy, L, r, shade = 0) {
+    const pal = ['#6a9c42', '#76a64c', '#82b056', '#8eba60', '#78a249', '#94bd66'];
+    let base = this.rgb(pal[Math.floor(r() * pal.length)]);
+    base = this.mixc(base, r() < 0.5 ? [236, 226, 170] : [200, 216, 150], 0.03 + r() * 0.08);
+    base = this.mixc(base, [52, 74, 34], shade);
+    const lvs = this.leaves(r).map((lf) => Object.assign(lf, { mark: 0.32 + r() * 0.3, wob: r }));
+    const d = this.dpr;
+    x.save();
+    x.shadowColor = 'rgba(30,44,20,0.42)'; x.shadowBlur = L * 0.18 * d; x.shadowOffsetX = L * 0.07 * d; x.shadowOffsetY = L * 0.11 * d;
+    this.eachLeaf(x, cx, cy, L, lvs, () => { this.leafPath(x); x.fillStyle = this.css(base); x.fill(); });
+    x.restore();
+    this.eachLeaf(x, cx, cy, L, lvs, (lf) => {
+      this.leafPath(x);
+      const g = x.createLinearGradient(0, 0, 0, -1);
+      g.addColorStop(0, this.css(this.mixc(base, [40, 60, 26], 0.45))); g.addColorStop(0.35, this.css(base)); g.addColorStop(1, this.css(this.mixc(base, [240, 238, 200], 0.14)));
+      x.fillStyle = g; x.fill();
+      x.save(); x.clip();
+      // folded slightly along the midrib: one half catches the light
+      const face = Math.cos(lf.a + 0.8);
+      x.fillStyle = face > 0 ? 'rgba(255,248,222,0.14)' : 'rgba(30,44,20,0.1)'; x.fillRect(-0.7, -1.1, 0.7, 1.2);
+      x.fillStyle = face > 0 ? 'rgba(30,44,20,0.08)' : 'rgba(255,248,222,0.08)'; x.fillRect(0, -1.1, 0.7, 1.2);
+      // the silvery chevron, feathered
+      x.lineCap = 'round';
+      for (let i = 0; i < 6; i++) {
+        x.strokeStyle = 'rgba(236,242,222,' + (lf.mark * 0.24).toFixed(3) + ')'; x.lineWidth = 0.2 - i * 0.03;
+        x.beginPath(); x.moveTo(-0.44, -0.66); x.quadraticCurveTo(0, -0.24, 0.44, -0.66); x.stroke();
+      }
+      // veins: midrib, then paired laterals that fork near the margin
+      x.strokeStyle = 'rgba(232,240,206,0.42)'; x.lineWidth = 0.02;
+      x.beginPath(); x.moveTo(0, -0.02); x.lineTo(0, -0.9); x.stroke();
+      for (let k = 0; k < 7; k++) {
+        const y0 = -0.08 - k * 0.11 - Math.sin(k * 2.3 + lf.a) * 0.02;
+        for (const sx of [-1, 1]) {
+          const ex = sx * (0.42 + 0.08 * Math.sin(k * 1.7 + sx)) * (0.75 + 0.25 * Math.sin((k + 1) / 7 * 3.1)), ey = y0 - 0.17 - k * 0.01;
+          const vg = x.createLinearGradient(0, y0, ex, ey);
+          vg.addColorStop(0, 'rgba(196,222,160,0.2)'); vg.addColorStop(1, 'rgba(196,222,160,0)');
+          x.strokeStyle = 'rgba(30,46,20,0.07)'; x.lineWidth = 0.014;
+          x.beginPath(); x.moveTo(0, y0 + 0.012); x.quadraticCurveTo(sx * 0.18, y0 - 0.03 + 0.012, ex, ey + 0.012); x.stroke();
+          x.strokeStyle = vg; x.lineWidth = 0.01;
+          x.beginPath(); x.moveTo(0, y0); x.quadraticCurveTo(sx * 0.18, y0 - 0.03, ex, ey); x.stroke();
+        }
+      }
+      // a soft sheen and darker margin
+      const sh = x.createRadialGradient(-0.18, -0.66, 0, -0.18, -0.66, 0.5);
+      sh.addColorStop(0, 'rgba(255,248,220,0.22)'); sh.addColorStop(1, 'rgba(255,248,220,0)');
+      x.fillStyle = sh; x.fillRect(-1, -1.2, 2, 1.4);
+      this.leafPath(x); x.strokeStyle = 'rgba(30,46,20,0.22)'; x.lineWidth = 0.06; x.stroke();
+      x.restore();
+      this.leafPath(x); x.strokeStyle = 'rgba(30,46,20,0.48)'; x.lineWidth = 0.016; x.stroke();
+    });
+    const cg = x.createRadialGradient(cx, cy, 0, cx, cy, L * 0.1);
+    cg.addColorStop(0, this.css(this.mixc(base, [190, 210, 140], 0.25))); cg.addColorStop(1, this.css(this.mixc(base, [36, 54, 26], 0.4)));
+    x.fillStyle = cg; x.beginPath(); x.arc(cx, cy, L * 0.07, 0, 6.29); x.fill();
+  }
+  realGround(x, X, Y, W, H, r, hero) {
+    x.fillStyle = '#7d8a5a'; x.fillRect(X, Y, W, H);
+    this.specks(x, X, Y, W, H, 500, 'rgba(150,128,82,0.35)', r, 2.5);
+    // grass blades and a darker, deeper layer of leaves
+    x.lineCap = 'round';
+    for (let i = 0; i < (hero ? 120 : 180); i++) {
+      const bx = X + r() * W, by = Y + r() * H, len = 16 + r() * 30, a = r() * 6.28, w = 1.2 + r() * 2.2, bend = (r() - 0.5) * 0.6;
+      const c = this.mixc([120, 146, 78], [206, 204, 140], r() * 0.6), cs = Math.cos(a), sn = Math.sin(a);
+      x.fillStyle = this.css(this.mixc(c, [84, 98, 56], 0.1 + r() * 0.3));
+      x.beginPath(); x.moveTo(bx - sn * w, by + cs * w);
+      x.quadraticCurveTo(bx + cs * len * 0.5 - sn * len * bend, by + sn * len * 0.5 + cs * len * bend, bx + cs * len, by + sn * len);
+      x.quadraticCurveTo(bx + cs * len * 0.5 - sn * len * bend + sn * w * 0.5, by + sn * len * 0.5 + cs * len * bend - cs * w * 0.5, bx + sn * w, by - cs * w);
+      x.closePath(); x.fill();
+    }
+    x.save(); x.globalCompositeOperation = 'screen';
+    for (let i = 0; i < 5; i++) {
+      const gx = X + r() * W, gy = Y + r() * H, rr = 70 + r() * 90, g = x.createRadialGradient(gx, gy, 0, gx, gy, rr);
+      g.addColorStop(0, 'rgba(255,232,186,0.14)'); g.addColorStop(1, 'rgba(255,232,186,0)');
+      x.fillStyle = g; x.fillRect(gx - rr, gy - rr, rr * 2, rr * 2);
+    }
+    x.restore();
+  }
+  realFinish(x, X, Y, W, H) {
+    
+  }
+
+  /* ---------- assemble ---------- */
+  panel(x, X, Y, W, H, fn) {
+    x.save(); x.beginPath(); x.roundRect(X, Y, W, H, 14); x.clip(); fn(); x.restore();
+    x.save(); x.beginPath(); x.roundRect(X + 0.5, Y + 0.5, W - 1, H - 1, 14); x.strokeStyle = 'rgba(60,70,50,0.12)'; x.lineWidth = 1; x.stroke(); x.restore();
+  }
+  patch(x, X, Y, W, H, seed, draw, layers) {
+    const r = this.rand(seed);
+    for (const ly of layers) {
+      const pts = this.scatter(r, W, H, ly.n, ly.gap);
+      for (const p of pts) draw(X + p[0], Y + p[1], ly.L * (0.85 + r() * 0.3), r, ly.shade || 0);
+    }
+  }
+  draw() {
+    const c = this.canvas, d = Math.min(2, window.devicePixelRatio || 1);
+    this.dpr = d;
+    c.width = 1760 * d; c.height = 1200 * d;
+    const x = c.getContext('2d'); x.scale(d, d);
+    const PW = 250, PH = 340;
+    const st = [
+      { ground: 'stickerGround', draw: 'sticker', hero: 92, layers: [{ n: 46, L: 19, gap: 26 }] },
+      { ground: 'risoGround', draw: 'riso', hero: 92, layers: [{ n: 48, L: 19, gap: 25 }], finish: 'risoFinish' },
+      { ground: 'waterGround', draw: 'water', hero: 92, layers: [{ n: 60, L: 18, gap: 22 }], finish: 'waterFinish' },
+      { ground: 'clayGround', draw: 'clay', hero: 90, layers: [{ n: 70, L: 18, gap: 20 }] },
+      { ground: 'illusGround', draw: 'illus', hero: 92, layers: [{ n: 70, L: 13, gap: 12, shade: 0.42 }, { n: 80, L: 18, gap: 16 }] },
+      { ground: 'realGround', draw: 'real', hero: 92, layers: [{ n: 80, L: 13, gap: 12, shade: 0.32 }, { n: 90, L: 17, gap: 15, shade: 0.08 }], finish: 'realFinish' },
+    ];
+    this.cards().forEach((card, i) => {
+      const s = st[i], hx = card.x, py = card.y, px = card.x + PW + 20;
+      const fx = (X, Y, W, H, r) => s.finish && this[s.finish](x, X, Y, W, H, r);
+      this.panel(x, hx, py, PW, PH, () => {
+        const r = this.rand(100 + i);
+        this[s.ground](x, hx, py, PW, PH, r, true);
+        if (s.draw === 'real') {
+          this.patch(x, hx, py, PW, PH, 300 + i, (cx, cy, L, rr) => this.real(x, cx, cy, L, rr, 0.4), [{ n: 22, L: 20, gap: 30 }]);
+          const v = x.createRadialGradient(hx + PW / 2, py + PH / 2, 40, hx + PW / 2, py + PH / 2, 200);
+          v.addColorStop(0, 'rgba(40,56,28,0)'); v.addColorStop(1, 'rgba(40,56,28,0.3)'); x.fillStyle = v; x.fillRect(hx, py, PW, PH);
+        }
+        if (s.draw === 'illus') this.patch(x, hx, py, PW, PH, 300 + i, (cx, cy, L, rr) => this.illus(x, cx, cy, L, rr, 0.45), [{ n: 22, L: 20, gap: 30 }]);
+        this[s.draw](x, hx + PW / 2, py + PH / 2 + 6, s.hero, this.rand(7 + i));
+        fx(hx, py, PW, PH, r);
+      });
+      this.panel(x, px, py, PW, PH, () => {
+        const r = this.rand(200 + i);
+        this[s.ground](x, px, py, PW, PH, r, false);
+        this.patch(x, px, py, PW, PH, 400 + i, (cx, cy, L, rr, sh) => this[s.draw](x, cx, cy, L, rr, sh), s.layers);
+        fx(px, py, PW, PH, r);
+      });
+    });
+  }
+}
+</script>
+</body>
+</html>
