@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 //   CloverPatch                      run as a menu bar app, drawing on every screen's desktop
 //   CloverPatch --snapshot out.png   render one frame to a PNG and quit (for checking the look)
 //       [--size 1512x982] [--scale 2] [--style "Botanical real"] [--sweep] [--seconds 2]
+//       [--saved: use your saved settings] [--land: the windows land as if just dropped]
+//       [--release: a screen-sized window lies over it all, then goes away; --seconds counts from then]
 
 let args = CommandLine.arguments
 if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
@@ -264,7 +266,7 @@ enum Snapshot {
         var size = CGSize(width: 1512, height: 982)
         if let s = arg("--size"), let x = s.firstIndex(of: "x"), let w = Double(s[..<x]), let h = Double(s[s.index(after: x)...]) { size = CGSize(width: w, height: h) }
         let scale = Double(arg("--scale") ?? "2") ?? 2
-        var settings = Settings()
+        var settings = args.contains("--saved") ? Settings.load() : Settings()
         if let st = arg("--style") { settings.style = st }
         if let l = arg("--light") { settings.light = l }
         let seconds = Double(arg("--seconds") ?? "2") ?? 2
@@ -273,11 +275,19 @@ enum Snapshot {
             let p = r.patch
             // two windows, where the design had them
             let kx = size.width / 1440, ky = size.height / 900
+            if args.contains("--land") { p.setWindows([]) }   // the windows then land, as if just let go
             p.setWindows([
                 DeskWindow(id: 1, rect: CGRect(x: 790 * kx, y: 130 * ky, width: 500, height: 330), moving: false),
                 DeskWindow(id: 2, rect: CGRect(x: 160 * kx, y: 520 * ky, width: 330, height: 220), moving: false),
             ])
             let dt: Float = 1.0 / 60
+            if args.contains("--release") {
+                // a big window (an app filling the screen) lies over everything, then goes away
+                let big = DeskWindow(id: 3, rect: CGRect(x: 0, y: 33, width: size.width, height: size.height - 33), moving: false)
+                p.setWindows(p.deskWindows + [big])
+                for _ in 0..<180 { p.step(dt) }
+                p.setWindows(p.deskWindows.filter { $0.id != 3 })
+            }
             for _ in 0..<Int(seconds * 60) { p.step(dt) }
             if args.contains("--idle-report") {
                 for k in 0..<600 { p.step(dt); if k % 60 == 0 { print(String(format: "t=%.1fs busy %d  ", Float(k) / 60 + Float(seconds), p.busy) + p.debugInfo) } }

@@ -42,6 +42,7 @@ struct Clover {
     var lx: Float = 0, ly: Float = 0, tx: Float = 0, ty: Float = 0
     var ox: Float = 0, oy: Float = 0, ovx: Float = 0, ovy: Float = 0
     var ra: Float = 0, rv: Float = 0
+    var rec: Float = 1   // recovery speed: >1 for grass a window has just left (it springs back quicker than a trail)
     var bounce: Double = 0, bloom: Double = 0, shedT: Double = -9
     var rate: Float, stiff: Float, shadeVar: Float
 }
@@ -52,7 +53,11 @@ struct Mote { var x, y, vx, vy, r, tw, life: Float }
 struct Ripple { var rect: CGRect; var t0: Double; var hit: Set<Int32> }
 
 /// A window on the desktop, in this screen's coordinates.
-struct DeskWindow { var id: Int; var rect: CGRect; var moving: Bool }
+struct DeskWindow {
+    var id: Int; var rect: CGRect; var moving: Bool
+    var quiet = false     // moving without a drag (a Space sliding by): it settles without a wave
+    var opened = true     // newly opened (not just come into view from another Space): it lands
+}
 
 final class Patch {
     let W: Float, H: Float
@@ -80,11 +85,14 @@ final class Patch {
     // windows
     private struct WinState {
         var rect: CGRect; var lift: Float; var moving: Bool
+        var quiet = false          // its last move wasn't a drag: it settles without a wave
         var still: Float = 0       // how long it has lain still
         var pinned = false         // its flattened grass is held in place without re-pressing every frame
     }
     private static let pin: Float = 1e9
     private var wins: [Int: WinState] = [:]
+    /// The windows as last reported (for snapshots and tests).
+    var deskWindows: [DeskWindow] { wins.map { DeskWindow(id: $0.key, rect: $0.value.rect, moving: $0.value.moving) }.sorted { $0.id < $1.id } }
     private var firstWindows = true
 
     private var petals: [Petal] = []
@@ -176,6 +184,7 @@ final class Patch {
 
     @inline(__always) private func push(_ i: Int, _ f: Float, _ lx: Float, _ ly: Float, _ linger: Float) {
         if objs[i].fl <= 0 { objs[i].ft = 0 }
+        objs[i].rec = 1
         if f >= objs[i].ft { objs[i].ft = f; objs[i].tx = lx; objs[i].ty = ly }
         objs[i].fl = max(objs[i].fl, linger)
     }
@@ -265,11 +274,12 @@ final class Patch {
             if var s = wins[w.id] {
                 if s.pinned && (w.moving || w.rect != s.rect) { released.append(s.rect); s.pinned = false; s.still = 0 }
                 s.rect = w.rect; s.moving = w.moving
+                if w.moving { s.quiet = w.quiet }
                 next[w.id] = s
             } else {
                 // a window that opens lands on the grass, unless lots appear at once (a Space switch, launch)
-                let lands = !firstWindows && fresh <= 2
-                next[w.id] = WinState(rect: w.rect, lift: lands ? 1 : 0, moving: w.moving)
+                let lands = !firstWindows && fresh <= 2 && w.opened
+                next[w.id] = WinState(rect: w.rect, lift: lands ? 1 : 0, moving: w.moving, quiet: w.quiet || !lands)
             }
         }
         for (id, s) in wins where next[id] == nil && s.pinned { released.append(s.rect) }   // closed or minimised
@@ -283,7 +293,15 @@ final class Patch {
         let M: Float = 42
         let (x0, y0, x1, y1) = edges(r, inset: 4)
         forCells(x0 - M, y0 - M, x1 + M, y1 + M) { i in
-            if objs[i].p > 0 || objs[i].hold > 0 { objs[i].hold = Patch.pin; objs[i].fl = 0; objs[i].v = 0 }
+            let o = objs[i]
+            guard o.p > 0 || o.hold > 0 else { return }
+            if o.x > x0 && o.x < x1 && o.y > y0 && o.y < y1 { objs[i].hold = Patch.pin; objs[i].fl = 0; objs[i].v = 0; return }
+            // the rim: hold only as much as this window's own edge presses; grass flattened by something
+            // else (a trail, a wave, a window that just left) is left to spring back, not frozen around it
+            let d = rimDir(o, x0, y0, x1, y1).2
+            if d >= M { return }
+            let f = (1 - d / M) * (1 - d / M), own = max(0, (0.62 * f - 0.14) / 0.86)
+            if o.p <= own + 0.04 { objs[i].hold = Patch.pin; objs[i].fl = 0; objs[i].v = 0 } else { objs[i].rec = 2.5 }
         }
     }
 
@@ -296,7 +314,9 @@ final class Patch {
             guard objs[i].hold > 1e8 else { return }
             let o = objs[i]
             let ix = min(o.x - x0, x1 - o.x), iy = min(o.y - y0, y1 - o.y)
-            objs[i].hold = ix > 0 && iy > 0 ? 0.3 + min(ix, iy) / 90 + o.rate * 0.35 : 0.15
+            // the middle springs back last, but never more than about two seconds after the edge
+            objs[i].hold = ix > 0 && iy > 0 ? 0.3 + min(min(ix, iy), 120) / 90 + o.rate * 0.35 : 0.15
+            objs[i].rec = 2.5
         }
         let grown = r.insetBy(dx: -CGFloat(M), dy: -CGFloat(M))
         for (id, var w) in wins where w.pinned && w.rect.intersects(grown) { w.pinned = false; w.still = 0; wins[id] = w }
@@ -349,7 +369,9 @@ final class Patch {
     }
 
     /// A window was let go: a ring of pressure runs out from under it, with dust, leaflets and petals.
+    private var drops = 0
     private func drop(_ r: CGRect) {
+        drops += 1
         let str = settings.wave, R = settings.reach
         if str <= 0 { return }
         ripples.append(Ripple(rect: r, t0: t, hit: []))
@@ -425,8 +447,8 @@ final class Patch {
         } else if o.hold > 0 { o.hold -= dt; o.v = 0 }
         else if o.p > 0 {
             o.v = 0
-            o.p = max(0, o.p - (dt / mem) * o.rate * (0.5 + o.p) * 1.4)
-            if o.p == 0 { if o.pmax > 0.45 { o.bounce = t }; o.pmax = 0 }
+            o.p = max(0, o.p - (dt / mem) * o.rate * o.rec * (0.5 + o.p) * 1.4)
+            if o.p == 0 { if o.pmax > 0.45 { o.bounce = t }; o.pmax = 0; o.rec = 1 }
         }
         // grass parts around the cursor and swishes back when it passes
         var gx: Float = 0, gy: Float = 0
@@ -475,7 +497,7 @@ final class Patch {
             // a real window has no lowering animation: it lands the frame it is let go
             let was = w.lift
             w.lift = w.moving ? 1 : 0
-            if was > 0.3 && w.lift <= 0.3 { drop(w.rect) }
+            if was > 0.3 && w.lift <= 0.3 && !w.quiet { drop(w.rect) }
             if w.lift <= 0.3 {
                 if !w.pinned {
                     pressWin(w.rect)
@@ -534,7 +556,7 @@ final class Patch {
         }
         busy = stepped + petals.count + puffs.count + ripples.count * 50 + moving * 50 + (on ? 100 : 0)
         if Renderer.debug {
-            debugInfo = "stepped \(stepped), windows \(wins.count) (pinned \(wins.values.filter { $0.pinned }.count), lifted \(moving)), cursor \(on), particles \(petals.count + puffs.count), ripples \(ripples.count)"
+            debugInfo = "stepped \(stepped), windows \(wins.count) (pinned \(wins.values.filter { $0.pinned }.count), lifted \(moving)), cursor \(on), particles \(petals.count + puffs.count), ripples \(ripples.count), landings so far \(drops)"
         }
     }
 
