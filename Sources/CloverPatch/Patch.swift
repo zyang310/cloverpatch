@@ -86,10 +86,16 @@ final class Patch {
     private struct WinState {
         var rect: CGRect; var lift: Float; var moving: Bool
         var quiet = false          // its last move wasn't a drag: it settles without a wave
+        var part: Float = 0        // 0..1: how far the grass along its edges has parted around it
         var still: Float = 0       // how long it has lain still
         var pinned = false         // its flattened grass is held in place without re-pressing every frame
     }
     private static let pin: Float = 1e9
+    // the edge press: how far out from a resting window the grass is pressed, and how hard
+    private static let rimM: Float = 24, rimK: Float = 0.45
+    // the parting: grass along a resting window's edges leans away from it (seen, not flattened)
+    private static let partR: Float = 46, partPush: Float = 17
+    private var partGhosts: [(rect: CGRect, part: Float)] = []   // windows gone, their parting easing back
     private var wins: [Int: WinState] = [:]
     /// The windows as last reported (for snapshots and tests).
     var deskWindows: [DeskWindow] { wins.map { DeskWindow(id: $0.key, rect: $0.value.rect, moving: $0.value.moving) }.sorted { $0.id < $1.id } }
@@ -282,7 +288,10 @@ final class Patch {
                 next[w.id] = WinState(rect: w.rect, lift: lands ? 1 : 0, moving: w.moving, quiet: w.quiet || !lands)
             }
         }
-        for (id, s) in wins where next[id] == nil && s.pinned { released.append(s.rect) }   // closed or minimised
+        for (id, s) in wins where next[id] == nil {   // closed or minimised
+            if s.pinned { released.append(s.rect) }
+            if s.part > 0.01 { partGhosts.append((s.rect, s.part)) }
+        }
         wins = next
         firstWindows = false
         for r in released { unpin(r) }
@@ -299,8 +308,8 @@ final class Patch {
             // the rim: hold only as much as this window's own edge presses; grass flattened by something
             // else (a trail, a wave, a window that just left) is left to spring back, not frozen around it
             let d = rimDir(o, x0, y0, x1, y1).2
-            if d >= M { return }
-            let f = (1 - d / M) * (1 - d / M), own = max(0, (0.62 * f - 0.14) / 0.86)
+            if d >= Patch.rimM { return }
+            let f = (1 - d / Patch.rimM) * (1 - d / Patch.rimM), own = max(0, (Patch.rimK * f - 0.14) / 0.86)
             if o.p <= own + 0.04 { objs[i].hold = Patch.pin; objs[i].fl = 0; objs[i].v = 0 } else { objs[i].rec = 2.5 }
         }
     }
@@ -362,8 +371,8 @@ final class Patch {
                 return
             }
             let (nx, ny, d) = rimDir(o, x0, y0, x1, y1)
-            if d >= M { return }
-            let f = (1 - d / M) * (1 - d / M), target = 0.62 * f
+            if d >= Patch.rimM { return }
+            let f = (1 - d / Patch.rimM) * (1 - d / Patch.rimM), target = Patch.rimK * f
             push(i, target, nx * 1.4, ny * 1.4, 0.06); objs[i].hold = max(objs[i].hold, 0.15)
         }
     }
@@ -492,7 +501,10 @@ final class Patch {
         let presT: Float = last != nil && idle < 1.6 ? 1 : 0
         pres += (presT - pres) * min(1, dt * (presT > 0 ? 7 : 1.6))
 
-        var moving = 0
+        var moving = 0, parting = 0
+        for k in partGhosts.indices { partGhosts[k].part *= exp(-dt * 9) }
+        partGhosts.removeAll { $0.part < 0.01 }
+        parting += partGhosts.count
         for (id, var w) in wins {
             // a real window has no lowering animation: it lands the frame it is let go
             let was = w.lift
@@ -505,6 +517,8 @@ final class Patch {
                     if w.still > 1.5 { pinWin(w.rect); w.pinned = true }
                 }
             } else { moving += 1; w.still = 0 }
+            let pt: Float = w.lift <= 0.3 ? 1 : 0
+            if abs(w.part - pt) > 0.002 { w.part += (pt - w.part) * min(1, dt * (pt > 0 ? 7 : 12)); parting += 1 } else { w.part = pt }
             wins[id] = w
         }
 
@@ -554,7 +568,7 @@ final class Patch {
             motes[i].x += motes[i].vx * dt; motes[i].y += motes[i].vy * dt; motes[i].life += dt
             if motes[i].x > W + 20 || motes[i].y < -20 { motes[i].x = -10; motes[i].y = H * (120 + rnd() * 800) / 900 }
         }
-        busy = stepped + petals.count + puffs.count + ripples.count * 50 + moving * 50 + (on ? 100 : 0)
+        busy = stepped + petals.count + puffs.count + ripples.count * 50 + moving * 50 + parting * 50 + (on ? 100 : 0)
         if Renderer.debug {
             debugInfo = "stepped \(stepped), windows \(wins.count) (pinned \(wins.values.filter { $0.pinned }.count), lifted \(moving)), cursor \(on), particles \(petals.count + puffs.count), ripples \(ripples.count), landings so far \(drops)"
         }
@@ -576,6 +590,33 @@ final class Patch {
         let info = meta.info
         let shdA = info.shdA, silA = info.silA, deepA = info.deepA
         var fadedDone = false
+        // resting windows: the grass along their edges leans away (pushed aside, slightly shaded)
+        var edges: [SIMD4<Float>] = [], amts: [Float] = []
+        for w in wins.values where w.part > 0.01 { edges.append(SIMD4(Float(w.rect.minX), Float(w.rect.minY), Float(w.rect.maxX), Float(w.rect.maxY))); amts.append(w.part) }
+        for g in partGhosts { edges.append(SIMD4(Float(g.rect.minX), Float(g.rect.minY), Float(g.rect.maxX), Float(g.rect.maxY))); amts.append(g.part) }
+        let R = Patch.partR, push = Patch.partPush * (0.6 + 0.4 * sz)
+        /// offset, squash along the push (0..1) and shade (0..1) for a clover at (x, y)
+        @inline(__always) func part(_ x: Float, _ y: Float) -> (Float, Float, Float, Float, Float) {
+            var dx: Float = 0, dy: Float = 0, k: Float = 0
+            for i in edges.indices {
+                let e = edges[i]
+                if x < e.x - R || x > e.z + R || y < e.y - R || y > e.w + R { continue }
+                let ox = max(e.x - x, 0, x - e.z), oy = max(e.y - y, 0, y - e.w), d = hypotf(ox, oy)
+                if d <= 0 || d >= R { continue }      // under the window (unseen), or beyond the reach
+                let f = (1 - d / R) * (1 - d / R) * amts[i]
+                dx += ox / d * (x < e.x ? -1 : 1) * f; dy += oy / d * (y < e.y ? -1 : 1) * f
+                k = max(k, f)
+            }
+            if k == 0 { return (0, 0, 0, 0, 0) }
+            let l = max(hypotf(dx, dy), 0.0001)
+            return (dx / l * push * k, dy / l * push * k, dx / l, dy / l, k)
+        }
+        @inline(__always) func shade(_ k: Float) -> UInt32 { let v = 1 - 0.3 * k; return rgba8(255 * v, 255 * v, 255 * v) }
+        // squash a clover's axes along unit direction (nx, ny) by factor q
+        @inline(__always) func squash(_ a: SIMD2<Float>, _ nx: Float, _ ny: Float, _ q: Float) -> SIMD2<Float> {
+            let along = a.x * nx + a.y * ny
+            return a - SIMD2(nx, ny) * along * q
+        }
 
         for o in objs {
             let pc = min(1, o.p), p = pc * pc * (3 - 2 * pc) + max(0, o.p - 1)
@@ -584,13 +625,15 @@ final class Patch {
 
             if o.kind == .deep {
                 let clampD = { (v: Float) in max(-12, min(12, v)) }
-                let X = o.x + clampD(o.lx * 9 * sz * p + o.ox), Y = o.y + clampD(o.ly * 9 * sz * p + o.oy)
+                let (px, py, pnx, pny, pk) = edges.isEmpty ? (0, 0, 0, 0, 0) : part(o.x, o.y)
+                let X = o.x + clampD(o.lx * 9 * sz * p + o.ox) + px * 0.7, Y = o.y + clampD(o.ly * 9 * sz * p + o.oy) + py * 0.7
                 let sc = o.s * (1 - 0.24 * p) * (1 + bump)
                 let ang = (o.lx * 0.25 - o.ly * 0.1) * p + bump * 0.8 + o.ra
-                let (ux, uy) = ang == 0 ? (SIMD2<Float>(1, 0), SIMD2<Float>(0, 1)) : rot(ang)
+                var (ux, uy) = ang == 0 ? (SIMD2<Float>(1, 0), SIMD2<Float>(0, 1)) : rot(ang)
+                if pk > 0 { ux = squash(ux, pnx, pny, 0.15 * pk); uy = squash(uy, pnx, pny, 0.15 * pk) }
                 let so = 1 - 0.85 * p
                 put(SIMD2(X + 2 * so, Y + 3 * so), ux * sc, uy * sc, 0.35 * shdA, o.sil)
-                put(SIMD2(X, Y), ux * sc, uy * sc, deepA, o.spr)
+                put(SIMD2(X, Y), ux * sc, uy * sc, deepA, o.spr, pk > 0 ? shade(pk) : white)
                 if p > 0.01 { put(SIMD2(X, Y), ux * sc, uy * sc, min(0.9, p * o.shadeVar * 0.95) * deepA, o.under) }
                 continue
             }
@@ -605,9 +648,12 @@ final class Patch {
             let flower = o.kind == .flower
             let w = wind(o.x, o.y) * (1 - 0.8 * p)
             let sc = o.s * (flower ? 1 - 0.35 * p : 1 - 0.26 * p) * (1 + bump)
-            let X = o.x + w * 30 + o.lx * 11 * sz * p + o.ox, Y = o.y + o.ly * 11 * sz * p + o.oy
+            let (px, py, pnx, pny, pk) = edges.isEmpty ? (0, 0, 0, 0, 0) : part(o.x, o.y)
+            let X = o.x + w * 30 + o.lx * 11 * sz * p + o.ox + px, Y = o.y + o.ly * 11 * sz * p + o.oy + py
             let ang = w + (o.lx * 0.25 - o.ly * 0.1) * p + bump * 0.8 + o.ra
-            let (ux, uy) = rot(ang)
+            var (ux, uy) = rot(ang)
+            // leaning away from a window's edge: foreshortened along the lean
+            if pk > 0 { ux = squash(ux, pnx, pny, 0.3 * pk); uy = squash(uy, pnx, pny, 0.3 * pk) }
             let so = 1 - 0.85 * p
             put(SIMD2(X - o.ox * 0.55 + 4 * so, Y - o.oy * 0.55 + 6 * so), ux * sc, uy * sc, 0.9 * so * shdA, o.shd)
             let pressed = !flower && p > 0.01
@@ -625,7 +671,7 @@ final class Patch {
                 ax = SIMD2(a11 * cs + a12 * sn, a12 * cs + a22 * sn) * sc
                 ay = SIMD2(-a11 * sn + a12 * cs, -a12 * sn + a22 * cs) * sc
             }
-            put(SIMD2(X, Y), ax, ay, 1, o.spr)
+            put(SIMD2(X, Y), ax, ay, 1, o.spr, pk > 0 ? shade(pk) : white)
             if pressed {
                 put(SIMD2(X, Y), ax, ay, min(0.9, p * o.shadeVar * 0.95), o.under)
                 put(SIMD2(X, Y), ax, ay, min(0.3, 0.12 * p * silA), o.sil)

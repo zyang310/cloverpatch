@@ -26,9 +26,14 @@ if [[ -z "$SIGN_ID" || "$SIGN_ID" == "-" ]]; then
 fi
 export SIGN_ID
 
-if ! xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
-  echo "No notary credentials saved as \"$PROFILE\". Run once:" >&2
-  echo "  xcrun notarytool store-credentials $PROFILE --apple-id <your Apple ID> --team-id <TEAMID>" >&2
+if ! check="$(xcrun notarytool history --keychain-profile "$PROFILE" 2>&1)"; then
+  if grep -q "No Keychain password item" <<<"$check"; then
+    echo "No notary credentials saved as \"$PROFILE\". Run once:" >&2
+    echo "  xcrun notarytool store-credentials $PROFILE --team-id <TEAMID>" >&2
+  else
+    echo "Apple's notary service refused the saved credentials:" >&2
+    echo "$check" >&2
+  fi
   exit 1
 fi
 
