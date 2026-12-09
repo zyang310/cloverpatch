@@ -1,6 +1,18 @@
-# Clover Patch
+<p align="center">
+  <img src="design/icon/AppIcon-256.png" width="128" height="128" alt="Clover Patch app icon: a four-leaf clover with a dewdrop">
+</p>
 
-Website and download: https://cloverpatch.garden
+<h1 align="center">Clover Patch</h1>
+
+<p align="center">
+  A living clover patch for your Mac desktop.<br>
+  <a href="https://cloverpatch.garden"><b>cloverpatch.garden</b></a> ·
+  <a href="https://github.com/zyang310/cloverpatch/releases/latest">Download for macOS 14+</a>
+</p>
+
+<p align="center">
+  <img src="screenshots/website.jpg" alt="The Clover Patch website: a clover meadow behind a Mac-style menu bar, with Notes, Finder and Terminal windows spelling the name">
+</p>
 
 A live wallpaper for macOS: a clover patch seen from above, drawn behind your desktop icons.
 Move the cursor over the desktop and the clovers part, flatten and spring back; windows press
@@ -11,6 +23,12 @@ somewhere near the middle.
 The look comes from the design canvas (`design/patch.dc.html`): its own drawing code is run at
 build time to bake each style's clovers, flowers and ground into images, and the app draws them
 with Metal.
+
+| Botanical real | Illustrated | Paper sticker |
+|---|---|---|
+| ![Botanical real style: shaded clovers with daisies and pink blossoms](screenshots/style-botanical-real.jpg) | ![Illustrated style: flat painted clovers](screenshots/style-illustrated.jpg) | ![Paper sticker style: pale clovers with white sticker outlines](screenshots/style-paper-sticker.jpg) |
+
+Each style also comes in three lights: Morning, Golden hour and Dusk.
 
 ## Build and run
 
@@ -24,7 +42,7 @@ scripts/build-app.sh
 open "build/Clover Patch.app"
 ```
 
-The app lives in the menu bar (a leaf). From there: style, light, blossoms, density, clover size,
+The app lives in the menu bar (a small clover). From there: style, light, blossoms, density, clover size,
 breeze, trail, wave, reach, haze, film grain, pause, and quit.
 
 ## Changing the artwork
@@ -95,4 +113,5 @@ Set `CLOVER_DEBUG=1` when running the app binary to print frame rate and activit
 | `Sources/Bake/` + `tools/bake.js` | Build-time artwork baking from the design |
 | `design/` | The design canvas source the artwork comes from |
 | `design/icon/` | The app icon: the generated original and the 1024px master on the macOS grid; `Resources/AppIcon.icns` is built from it |
+| `screenshots/` | The pictures in this README: the website, and close-ups rendered with `--snapshot` |
 | `docs/` | The website, served by GitHub Pages: one self-contained `index.html` running the same patch in a canvas |

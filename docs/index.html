@@ -205,7 +205,7 @@ backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);animation:pop .3s 
 <header id="bar">
  <span class="logo" aria-hidden="true"><svg viewBox="-21 -21 42 42"><use href="#clover"/></svg></span>
  <button class="mb name" data-menu="m-app" aria-haspopup="menu" aria-expanded="false">Clover Patch</button>
- <a class="mb" href="https://github.com/zyang310/cloverpatch/releases/latest/download/Clover-Patch-0.2.dmg" data-dl>Download</a>
+ <a class="mb" href="https://github.com/zyang310/cloverpatch/releases/latest/download/Clover-Patch-0.2.dmg" data-dl data-goatcounter-click="download-menu-bar" data-goatcounter-title="Download (menu bar)">Download</a>
  <a class="mb hide-s" href="https://github.com/zyang310/cloverpatch">GitHub</a>
  <div class="status">
   <button class="mb leafbtn" data-menu="m-leaf" aria-haspopup="menu" aria-expanded="false" aria-label="Clover Patch settings" title="Clover Patch"><svg viewBox="-21 -21 42 42" aria-hidden="true"><use href="#clover"/></svg></button>
@@ -216,7 +216,7 @@ backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);animation:pop .3s 
 <div class="menu" id="m-app" role="menu" aria-label="Clover Patch" hidden>
  <div class="mh" aria-hidden="true"><i class="appicon"></i><div><b>Clover Patch</b><small><span data-ver>Version 0.2</span> · a living desktop</small></div></div>
  <hr>
- <a class="it" role="menuitem" href="https://github.com/zyang310/cloverpatch/releases/latest/download/Clover-Patch-0.2.dmg" data-dl><svg class="ic" aria-hidden="true"><use href="#ic-dl"/></svg>Download Clover Patch…</a>
+ <a class="it" role="menuitem" href="https://github.com/zyang310/cloverpatch/releases/latest/download/Clover-Patch-0.2.dmg" data-dl data-goatcounter-click="download-app-menu" data-goatcounter-title="Download (Clover Patch menu)"><svg class="ic" aria-hidden="true"><use href="#ic-dl"/></svg>Download Clover Patch…</a>
  <a class="it" role="menuitem" href="https://github.com/zyang310/cloverpatch"><svg class="ic" aria-hidden="true"><use href="#ic-code"/></svg>View Source on GitHub</a>
  <hr>
  <button class="it" role="menuitem" data-act="home"><svg class="ic" aria-hidden="true"><use href="#ic-win"/></svg>Put Windows Back</button>
@@ -228,7 +228,7 @@ backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);animation:pop .3s 
  <div class="tiles" id="ms-light"></div>
  <hr>
  <button class="it" role="menuitemcheckbox" aria-checked="false" data-act="pause"><svg class="ic" aria-hidden="true"><use href="#ic-pause"/></svg>Pause the patch<span class="sw" aria-hidden="true"></span></button>
- <a class="it" role="menuitem" href="https://github.com/zyang310/cloverpatch/releases/latest/download/Clover-Patch-0.2.dmg" data-dl><svg class="ic" aria-hidden="true"><use href="#ic-dl"/></svg>Download Clover Patch…</a>
+ <a class="it" role="menuitem" href="https://github.com/zyang310/cloverpatch/releases/latest/download/Clover-Patch-0.2.dmg" data-dl data-goatcounter-click="download-settings-menu" data-goatcounter-title="Download (clover settings menu)"><svg class="ic" aria-hidden="true"><use href="#ic-dl"/></svg>Download Clover Patch…</a>
 </div>
 
 <main>
@@ -272,7 +272,7 @@ backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);animation:pop .3s 
 <div id="tip" hidden>Download</div>
 <div id="dl" role="dialog" aria-label="Download Clover Patch" hidden>
  <p>You found it.</p>
- <a class="btn" id="dlBtn" href="https://github.com/zyang310/cloverpatch/releases/latest/download/Clover-Patch-0.2.dmg" data-dl><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2v8m-4-4 4 4 4-4M3 13h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Download Clover Patch</a>
+ <a class="btn" id="dlBtn" href="https://github.com/zyang310/cloverpatch/releases/latest/download/Clover-Patch-0.2.dmg" data-dl data-goatcounter-click="download-card" data-goatcounter-title="Download (card from the clover or Finder)"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2v8m-4-4 4 4 4-4M3 13h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Download Clover Patch</a>
  <small><span id="ver">Version 0.2</span> · free · macOS 14 or later</small>
 </div>
 
@@ -1721,7 +1721,7 @@ function showDl(c) {
 }
 function hideDl() { dl.hidden = true; }
 const baseClick = comp.click.bind(comp);
-comp.click = (p) => { const o = onClover(p); if (o) { tick('lucky'); showDl(screenOf(o)); } else { hideDl(); baseClick(p); } };
+comp.click = (p) => { const o = onClover(p); if (o) { tick('lucky'); stat('found-four-leaf-clover', 'Found the four-leaf clover'); showDl(screenOf(o)); } else { hideDl(); baseClick(p); } };
 let swept = 0, lastP = null;
 cv.addEventListener('pointermove', (e) => {
   comp.onMove(e);
@@ -1803,6 +1803,18 @@ fetch('https://api.github.com/repos/zyang310/cloverpatch/releases/latest').then(
   $('[data-ico=dmg] span').textContent = a.name;
   if (rel.tag_name) document.querySelectorAll('#ver,[data-ver]').forEach((e) => { e.textContent = 'Version ' + String(rel.tag_name).replace(/^v/, ''); });
 }).catch(() => {});
+
+/* visitor stats: GoatCounter, which sets no cookies and keeps no personal data.
+   It only runs on the real site, so previews and local copies are never counted.
+   Page views are counted on load; the Download links count their clicks through data-goatcounter-click. */
+const STATS_CODE = 'cloverpatch'; // the site code chosen at goatcounter.com sign-up
+if (location.hostname === 'cloverpatch.garden') {
+  const s = document.createElement('script');
+  s.async = true; s.src = 'https://gc.zgo.at/count.js';
+  s.dataset.goatcounter = 'https://' + STATS_CODE + '.goatcounter.com/count';
+  document.head.appendChild(s);
+}
+function stat(path, title) { if (window.goatcounter && window.goatcounter.count) window.goatcounter.count({ path, title, event: true }); }
 
 /* menu bar clock and the note's date, written the way macOS writes them */
 function clock() {
