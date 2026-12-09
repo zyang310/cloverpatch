@@ -103,8 +103,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func setUpMenu() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let b = statusItem.button {
-            b.image = NSImage(systemSymbolName: "leaf", accessibilityDescription: "Clover Patch")
-            b.image?.isTemplate = true
+            b.image = cloverGlyph()
+            b.image?.accessibilityDescription = "Clover Patch"
         }
         let menu = NSMenu()
         menu.delegate = self
@@ -316,4 +316,47 @@ enum Snapshot {
             return 1
         }
     }
+}
+
+/// The menu bar mark, matching the app icon and the website: a four-leaf clover tilted a little,
+/// with leaves of slightly different sizes and a curved stem, so it never reads as a plus sign.
+/// Drawn in a 42-unit box centred on the clover; a template image, so macOS tints it.
+func cloverGlyph(size: CGFloat = 18) -> NSImage {
+    let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { rect in
+        let toRect = NSAffineTransform()
+        toRect.translateX(by: rect.midX, yBy: rect.midY)
+        toRect.scale(by: rect.width / 42)
+        NSColor.black.setFill()
+
+        // one leaflet: heart-shaped, its notch outward and its tip at the centre
+        func leaf(_ degrees: CGFloat, _ scale: CGFloat) {
+            let p = NSBezierPath()
+            p.move(to: .zero)
+            p.curve(to: NSPoint(x: -10, y: -15), controlPoint1: NSPoint(x: -4, y: -2), controlPoint2: NSPoint(x: -11, y: -8))
+            p.curve(to: NSPoint(x: 0, y: -18), controlPoint1: NSPoint(x: -9, y: -20), controlPoint2: NSPoint(x: -3, y: -20.5))
+            p.curve(to: NSPoint(x: 10, y: -15), controlPoint1: NSPoint(x: 3, y: -20.5), controlPoint2: NSPoint(x: 9, y: -20))
+            p.curve(to: .zero, controlPoint1: NSPoint(x: 11, y: -8), controlPoint2: NSPoint(x: 4, y: -2))
+            p.close()
+            let t = NSAffineTransform()
+            t.append(toRect as AffineTransform)
+            t.translateX(by: -1.5, yBy: -2)
+            t.rotate(byDegrees: -14 + degrees)
+            t.scale(by: scale)
+            p.transform(using: t as AffineTransform)
+            p.fill()
+        }
+        leaf(30, 0.9); leaf(118, 0.84); leaf(212, 0.93); leaf(298, 0.86)
+
+        let stem = NSBezierPath()
+        stem.move(to: NSPoint(x: -2.4, y: -1.2))
+        stem.curve(to: NSPoint(x: 7.4, y: 16.6), controlPoint1: NSPoint(x: -0.8, y: 5.2), controlPoint2: NSPoint(x: 1.6, y: 11.2))
+        stem.line(to: NSPoint(x: 9.1, y: 15))
+        stem.curve(to: NSPoint(x: 0.3, y: -1.6), controlPoint1: NSPoint(x: 3.9, y: 10.3), controlPoint2: NSPoint(x: 1.6, y: 5))
+        stem.close()
+        stem.transform(using: toRect as AffineTransform)
+        stem.fill()
+        return true
+    }
+    image.isTemplate = true
+    return image
 }

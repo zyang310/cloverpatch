@@ -94,4 +94,5 @@ Set `CLOVER_DEBUG=1` when running the app binary to print frame rate and activit
 | `Sources/CloverPatch/main.swift` | Menu bar app, settings menu, snapshot mode |
 | `Sources/Bake/` + `tools/bake.js` | Build-time artwork baking from the design |
 | `design/` | The design canvas source the artwork comes from |
+| `design/icon/` | The app icon: the generated original and the 1024px master on the macOS grid; `Resources/AppIcon.icns` is built from it |
 | `docs/` | The website, served by GitHub Pages: one self-contained `index.html` running the same patch in a canvas |
