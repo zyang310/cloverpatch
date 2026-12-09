@@ -1,5 +1,7 @@
 # Clover Patch
 
+Website and download: https://zyang310.github.io/cloverpatch/
+
 A live wallpaper for macOS: a clover patch seen from above, drawn behind your desktop icons.
 Move the cursor over the desktop and the clovers part, flatten and spring back; windows press
 the grass beneath them and land with a little gust when you let go of them; swipe through a
@@ -92,3 +94,4 @@ Set `CLOVER_DEBUG=1` when running the app binary to print frame rate and activit
 | `Sources/CloverPatch/main.swift` | Menu bar app, settings menu, snapshot mode |
 | `Sources/Bake/` + `tools/bake.js` | Build-time artwork baking from the design |
 | `design/` | The design canvas source the artwork comes from |
+| `docs/` | The website, served by GitHub Pages: one self-contained `index.html` running the same patch in a canvas |
