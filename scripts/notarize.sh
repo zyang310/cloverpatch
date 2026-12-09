@@ -77,3 +77,7 @@ echo "== Gatekeeper check"
 spctl --assess --type execute --verbose=2 "$APP"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
 echo "done: $DMG"
+
+if [[ -s Resources/sparkle-public-key.txt ]]; then
+  BUILD="${BUILD:-1}" scripts/appcast.sh
+fi

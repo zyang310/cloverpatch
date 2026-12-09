@@ -28,7 +28,12 @@ with Metal.
 |---|---|---|
 | ![Botanical real style: shaded clovers with daisies and pink blossoms](screenshots/style-botanical-real.jpg) | ![Illustrated style: flat painted clovers](screenshots/style-illustrated.jpg) | ![Paper sticker style: pale clovers with white sticker outlines](screenshots/style-paper-sticker.jpg) |
 
-Each style also comes in three lights: Morning, Golden hour and Dusk.
+Each style also comes in four lights: Morning, Golden hour, Dusk and Night. At Night the patch
+is moonlit, dew drops on the leaves glint, and a few fireflies drift away from your cursor; both
+can be turned off under Light.
+"Follow the Time of Day" under Light moves through Morning, Golden hour, Dusk and Night with your
+local sunrise and sunset, fading from one to the next. The place is taken from the Mac's time zone,
+so it needs no location permission.
 
 ## Build and run
 
@@ -81,6 +86,34 @@ To make a build that other Macs will open without warnings:
    This produces `build/Clover Patch.app` and `build/Clover-Patch-<version>.dmg`, both stapled.
    Hand out the DMG. Set the version with `VERSION=0.2 BUILD=2 scripts/notarize.sh`.
 
+## Updates
+
+The app updates itself with [Sparkle](https://sparkle-project.org). Once a day it reads
+`https://cloverpatch.garden/appcast.xml` (served from `docs/appcast.xml`), and installs a newer
+release if that release's DMG carries your signature. "Check for Updates…" in the menu checks
+right away.
+
+One-time setup: make a signing key, kept in your login keychain, and save its public half
+where the build finds it. Back up the private key with `generate_keys -x <file>`: without it,
+installed copies can't take updates from you.
+
+```bash
+.build/artifacts/sparkle/Sparkle/bin/generate_keys
+```
+
+```bash
+.build/artifacts/sparkle/Sparkle/bin/generate_keys -p > Resources/sparkle-public-key.txt
+```
+
+Each release:
+
+1. `VERSION=0.3 BUILD=3 scripts/notarize.sh`. `BUILD` must be higher than the last release's.
+   The script also writes `docs/appcast.xml`.
+2. Upload `build/Clover-Patch-0.3.dmg` to a GitHub release tagged `v0.3`.
+3. Commit and push `docs/appcast.xml`. Running copies pick up the update within a day.
+
+Builds without `Resources/sparkle-public-key.txt` don't check for updates.
+
 ## Checking the look without a desktop
 
 ```bash
@@ -90,14 +123,20 @@ To make a build that other Macs will open without warnings:
 renders one frame (with two pretend windows and a cursor sweep) to a PNG. Options:
 `--size 1512x982`, `--scale 2`, `--style "Paper sticker"`, `--light Morning`, `--seconds 2`.
 `--saved` uses your saved settings, `--land` makes the windows land as if just dropped, and
-`--release` lays a screen-sized window over everything and then takes it away (`--seconds` then
+`--time 18:30` follows the time of day as it would be at 18:30 today, `--release` lays a screen-sized window over everything and then takes it away (`--seconds` then
 counts from its leaving). `--idle-report` prints how much is still moving, second by second.
+`--no-windows` leaves out the pretend windows, and `--stamp` lets go of a selection rectangle in the
+middle (`--stamp-seconds 0.6` before the frame). `--bench 300` times 300 frames instead of
+writing a picture (add `--cursor` to sweep a cursor round). `CLOVER_RAW=1` leaves out the light.
 Set `CLOVER_DEBUG=1` when running the app binary to print frame rate and activity every 5 seconds.
 
 ## How it stays light
 
-- Runs at 30 fps when nothing is happening and 60 fps only while something moves.
-- Stops drawing entirely when the desktop is hidden (windows covering it, screen asleep, locked).
+- Runs at 24 fps when nothing is happening and 60 fps only while something moves.
+- The bottom layer of clover is drawn once and reused until something presses it, and the film
+  grain is worked out once, not every frame.
+- Stops drawing entirely when the desktop is hidden (windows covering it, screen asleep, locked),
+  gives back its screen-sized buffers, and checks the windows once a second instead of 12 times.
 - Grass flattened under a window that has stopped moving is held in place rather than simulated.
 - Only other windows' positions are read (no titles or contents), which needs no permission.
 

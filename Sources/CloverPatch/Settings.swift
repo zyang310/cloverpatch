@@ -3,7 +3,7 @@ import Foundation
 /// The patch's Tweaks, with the defaults taken from the design canvas.
 struct Settings: Equatable {
     static let styles = ["Illustrated", "Paper sticker", "Botanical real"]
-    static let lights = ["Morning", "Golden hour", "Dusk"]
+    static let lights = ["Morning", "Golden hour", "Dusk", "Night"]
 
     var style = "Botanical real"
     var light = "Dusk"
@@ -16,6 +16,9 @@ struct Settings: Equatable {
     var blossoms = true
     var haze: Float = 0.25        // 0–1
     var grain: Float = 0.36       // 0–0.4
+    var fireflies = true          // at Night: a few fireflies drift and blink
+    var dew = true                // at Night: dew drops on the leaves catch the moon
+    var followTime = false        // the light follows local sunrise and sunset (see Sky)
 
     var styleKey: String {
         ["Paper sticker": "sticker", "Botanical real": "real"][style] ?? "illus"
@@ -45,6 +48,9 @@ struct Settings: Equatable {
         s.haze = f("haze", 0, 1) ?? s.haze
         s.grain = f("grain", 0, 0.4) ?? s.grain
         if let v = d["blossoms"] as? Bool { s.blossoms = v }
+        if let v = d["fireflies"] as? Bool { s.fireflies = v }
+        if let v = d["dew"] as? Bool { s.dew = v }
+        if let v = d["followTime"] as? Bool { s.followTime = v }
         return s
     }
 
@@ -52,12 +58,12 @@ struct Settings: Equatable {
         UserDefaults.standard.set([
             "style": style, "light": light, "density": Double(density), "size": Double(size),
             "breeze": Double(breeze), "wave": Double(wave), "reach": Double(reach), "trail": Double(trail),
-            "blossoms": blossoms, "haze": Double(haze), "grain": Double(grain),
+            "blossoms": blossoms, "haze": Double(haze), "grain": Double(grain), "fireflies": fireflies, "dew": dew, "followTime": followTime,
         ] as [String: Any], forKey: Settings.key)
     }
 }
 
-/// The three lights from the design.
+/// The lights from the design (Night has a look of its own: see `gradeNight` in the shaders).
 struct Light {
     var sun: SIMD3<Float>
     var shade: SIMD3<Float>

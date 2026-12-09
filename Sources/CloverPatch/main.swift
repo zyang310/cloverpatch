@@ -1,5 +1,7 @@
 import AppKit
 import ImageIO
+import Sparkle
+import Metal
 import UniformTypeIdentifiers
 
 // Clover Patch: a live wallpaper of a clover patch seen from above.
@@ -9,6 +11,8 @@ import UniformTypeIdentifiers
 //       [--size 1512x982] [--scale 2] [--style "Botanical real"] [--sweep] [--seconds 2]
 //       [--saved: use your saved settings] [--land: the windows land as if just dropped]
 //       [--release: a screen-sized window lies over it all, then goes away; --seconds counts from then]
+//       [--time 18:30: follow the time of day, at that time today]
+//       [--no-windows: bare grass] [--stamp: a selection rectangle let go, --stamp-seconds ago]   (CLOVER_RAW=1: without the light, the bare scene)
 
 let args = CommandLine.arguments
 if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
@@ -33,8 +37,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var monitors: [Any] = []
     private var downAt: NSPoint?
     private var toast: NSPanel?
+    /// Checks cloverpatch.garden/appcast.xml once a day and installs signed updates (release builds only).
+    private var updater: SPUStandardUpdaterController?
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        if Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil {
+            updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        }
         tracker.start()
         buildScreens()
         setUpMenu()
@@ -72,9 +81,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func mouse(_ e: NSEvent) {
         let p = NSEvent.mouseLocation
         if e.type == .leftMouseDown { downAt = p; return }
-        guard let d = downAt, hypot(p.x - d.x, p.y - d.y) < 6 else { downAt = nil; return }
+        guard let d = downAt else { return }
         downAt = nil
-        screens.forEach { $0.click(at: p) }
+        if hypot(p.x - d.x, p.y - d.y) < 6 {
+            screens.forEach { $0.click(at: p) }
+        } else if !tracker.movedDuringPress, screens.contains(where: { $0.isOverGrass(d) }) {
+            // a drag that began on the bare desktop and moved no window: a selection rectangle
+            screens.forEach { $0.stamp(from: d, to: p) }
+        }
     }
 
     private func change(_ edit: (inout Settings) -> Void) {
@@ -97,6 +111,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var styleItems: [NSMenuItem] = []
     private var lightItems: [NSMenuItem] = []
     private var blossomItem: NSMenuItem!
+    private var firefliesItem: NSMenuItem!
+    private var followItem: NSMenuItem!
+    private var dewItem: NSMenuItem!
     private var pauseItem: NSMenuItem!
     private var sliders: [(SliderView, WritableKeyPath<Settings, Float>)] = []
 
@@ -124,6 +141,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             it.target = self; it.representedObject = l
             lightMenu.addItem(it); lightItems.append(it)
         }
+        followItem = NSMenuItem(title: "Follow the Time of Day", action: #selector(toggleFollow), keyEquivalent: "")
+        followItem.target = self
+        lightMenu.addItem(.separator())
+        lightMenu.addItem(followItem)
+        // what the night brings, on or off (only at Night)
+        lightMenu.autoenablesItems = false
+        lightMenu.addItem(.separator())
+        firefliesItem = NSMenuItem(title: "Fireflies", action: #selector(toggleFireflies), keyEquivalent: "")
+        dewItem = NSMenuItem(title: "Dew Sparkles", action: #selector(toggleDew), keyEquivalent: "")
+        for it in [firefliesItem!, dewItem!] { it.target = self; lightMenu.addItem(it) }
         let lightRoot = NSMenuItem(title: "Light", action: nil, keyEquivalent: ""); lightRoot.submenu = lightMenu
         menu.addItem(lightRoot)
 
@@ -149,6 +176,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         slider("Film grain", \.grain, 0, 0.4, 0.02, dec)
         menu.addItem(.separator())
 
+        if let u = updater {
+            let it = NSMenuItem(title: "Check for Updates…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "")
+            it.target = u
+            menu.addItem(it)
+        }
         pauseItem = NSMenuItem(title: "Pause", action: #selector(togglePause), keyEquivalent: "p")
         pauseItem.target = self
         menu.addItem(pauseItem)
@@ -165,15 +197,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func refreshMenu() {
         styleItems.forEach { $0.state = ($0.representedObject as? String) == settings.style ? .on : .off }
-        lightItems.forEach { $0.state = ($0.representedObject as? String) == settings.light ? .on : .off }
+        lightItems.forEach { $0.state = !settings.followTime && ($0.representedObject as? String) == settings.light ? .on : .off }
+        followItem?.state = settings.followTime ? .on : .off
         blossomItem?.state = settings.blossoms ? .on : .off
+        let night = settings.light == "Night" || settings.followTime
+        firefliesItem?.state = settings.fireflies ? .on : .off
+        dewItem?.state = settings.dew ? .on : .off
+        firefliesItem?.isEnabled = night
+        dewItem?.isEnabled = night
         pauseItem?.title = paused ? "Resume" : "Pause"
         sliders.forEach { $0.0.value = settings[keyPath: $0.1] }
     }
 
     @objc private func pickStyle(_ it: NSMenuItem) { if let s = it.representedObject as? String { change { $0.style = s } } }
-    @objc private func pickLight(_ it: NSMenuItem) { if let s = it.representedObject as? String { change { $0.light = s } } }
+    @objc private func pickLight(_ it: NSMenuItem) { if let s = it.representedObject as? String { change { $0.light = s; $0.followTime = false } } }
+    @objc private func toggleFollow() { change { $0.followTime.toggle() } }
     @objc private func toggleBlossoms() { change { $0.blossoms.toggle() } }
+    @objc private func toggleFireflies() { change { $0.fireflies.toggle() } }
+    @objc private func toggleDew() { change { $0.dew.toggle() } }
     @objc private func resetDefaults() { change { $0 = Settings() } }
     @objc private func togglePause() {
         paused.toggle()
@@ -269,6 +310,14 @@ enum Snapshot {
         var settings = args.contains("--saved") ? Settings.load() : Settings()
         if let st = arg("--style") { settings.style = st }
         if let l = arg("--light") { settings.light = l }
+        if let tm = arg("--time") {
+            // follow the time of day, as it would be at this local time today ("18:30")
+            let hm = tm.split(separator: ":").compactMap { Int($0) }
+            if hm.count == 2, let d = Calendar.current.date(bySettingHour: hm[0], minute: hm[1], second: 0, of: Date()) {
+                settings.followTime = true
+                Renderer.clock = { d }
+            }
+        }
         let seconds = Double(arg("--seconds") ?? "2") ?? 2
         do {
             let r = try Renderer(size: size, settings: settings)
@@ -276,10 +325,10 @@ enum Snapshot {
             // two windows, where the design had them
             let kx = size.width / 1440, ky = size.height / 900
             if args.contains("--land") { p.setWindows([]) }   // the windows then land, as if just let go
-            p.setWindows([
+            if !args.contains("--no-windows") { p.setWindows([
                 DeskWindow(id: 1, rect: CGRect(x: 790 * kx, y: 130 * ky, width: 500, height: 330), moving: false),
                 DeskWindow(id: 2, rect: CGRect(x: 160 * kx, y: 520 * ky, width: 330, height: 220), moving: false),
-            ])
+            ]) }
             let dt: Float = 1.0 / 60
             if args.contains("--release") {
                 // a big window (an app filling the screen) lies over everything, then goes away
@@ -292,6 +341,11 @@ enum Snapshot {
             if args.contains("--idle-report") {
                 for k in 0..<600 { p.step(dt); if k % 60 == 0 { print(String(format: "t=%.1fs busy %d  ", Float(k) / 60 + Float(seconds), p.busy) + p.debugInfo) } }
             }
+            if args.contains("--stamp") {
+                // a selection rectangle let go in the middle, seen a moment later
+                p.stamp(CGRect(x: size.width * 0.3, y: size.height * 0.3, width: size.width * 0.32, height: size.height * 0.3))
+                for _ in 0..<Int((Double(arg("--stamp-seconds") ?? "0.6") ?? 0.6) * 60) { p.step(dt) }
+            }
             if args.contains("--sweep") {
                 var now = 0.0
                 for k in 0...50 {
@@ -302,6 +356,33 @@ enum Snapshot {
                 }
                 for _ in 0..<12 { p.step(dt) }
             }
+            if let nb = arg("--bench").flatMap(Int.init) {
+                // time frames as the app draws them (offscreen): CPU for stepping + sprites + encoding, and GPU
+                let pw = Int(size.width * scale), ph = Int(size.height * scale)
+                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: GPU.format, width: pw, height: ph, mipmapped: false)
+                d.usage = [.renderTarget]; d.storageMode = .private
+                let tex = GPU.shared.device.makeTexture(descriptor: d)!
+                let cursor = args.contains("--cursor"), fps = Double(arg("--fps") ?? "30") ?? 30
+                var cpu = 0.0, gpu = 0.0, now = 0.0
+                for k in 0..<nb {
+                    let c0 = CACurrentMediaTime()
+                    if cursor {
+                        let a = Float(k) / 40
+                        p.pointerMove(SIMD2(Float(size.width) * (0.5 + 0.3 * cos(a)), Float(size.height) * (0.5 + 0.3 * sin(a * 1.3))), now: now)
+                    }
+                    now += 1 / fps
+                    p.step(Float(1 / fps))
+                    let cb = GPU.shared.queue.makeCommandBuffer()!
+                    r.encode(cb, target: tex)
+                    cb.commit()
+                    cpu += CACurrentMediaTime() - c0
+                    cb.waitUntilCompleted()
+                    if k >= 10 { gpu += cb.gpuEndTime - cb.gpuStartTime } else { cpu = 0 }
+                }
+                let n = Double(nb - 10)
+                print(String(format: "bench %dx%d px, %@: %.2f ms CPU, %.2f ms GPU per frame (%d clovers)", pw, ph, cursor ? "cursor sweeping" : "idle", cpu / n * 1000, gpu / n * 1000, p.objs.count))
+                return 0
+            }
             let t0 = CACurrentMediaTime()
             guard let img = r.snapshot(pixelWidth: Int(size.width * scale), pixelHeight: Int(size.height * scale)) else { return 1 }
             let ms = (CACurrentMediaTime() - t0) * 1000
@@ -310,6 +391,10 @@ enum Snapshot {
             CGImageDestinationAddImage(dest, img, nil)
             CGImageDestinationFinalize(dest)
             print(String(format: "wrote %@ — %d clovers, first frame %.1f ms", out, p.objs.count, ms))
+            if settings.followTime, let (rise, set) = Sky.sunTimes(on: Renderer.clock()) {
+                let f = DateFormatter(); f.dateFormat = "HH:mm"
+                print("  sunrise \(f.string(from: rise)), sunset \(f.string(from: set)); now: \(r.sky)")
+            }
             return 0
         } catch {
             FileHandle.standardError.write("snapshot failed: \(error)\n".data(using: .utf8)!)

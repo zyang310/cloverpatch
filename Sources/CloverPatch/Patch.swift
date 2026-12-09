@@ -50,7 +50,9 @@ struct Clover {
 struct Petal { var x, y, vx, vy, a, va, h, vh, g, s: Float; var c: SIMD3<Float>; var leaf: Bool; var life: Float, max: Float }
 struct Puff { var x, y, vx, vy, life, max, r: Float }
 struct Mote { var x, y, vx, vy, r, tw, life: Float }
-struct Ripple { var rect: CGRect; var t0: Double; var hit: Set<Int32> }
+struct Dew { var obj: Int32; var dx, dy, speed, phase: Float }
+struct Firefly { var x, y, vx, vy, phase, period, seed, r: Float }
+struct Ripple { var rect: CGRect; var t0: Double; var hit: Set<Int32>; var str: Float }
 
 /// A window on the desktop, in this screen's coordinates.
 struct DeskWindow {
@@ -105,12 +107,21 @@ final class Patch {
     private var puffs: [Puff] = []
     private var motes: [Mote] = []
     private var ripples: [Ripple] = []
+    // at Night
+    private var dew: [Dew] = []
+    private var flies: [Firefly] = []
+    /// How far into Night it is (0–1), set by the renderer: the dew and fireflies fade in with it.
+    var nightAmount: Float = 0
 
     var found = false
     var debugInfo = ""
     var onFound: (() -> Void)?
     /// How much is moving right now (used to pick the frame rate).
     private(set) var busy = 0
+    /// Bumped whenever the bottom layer (the deep clover and faded flowers) could look different, so the
+    /// renderer redraws its cached copy of it only then.
+    private(set) var underVersion = 0
+    private var lastEdges: [SIMD4<Float>] = []
 
     init(width: Float, height: Float, settings: Settings, meta: ArtMeta, calm: Bool) {
         W = width; H = height; self.settings = settings; self.meta = meta; self.calm = calm
@@ -172,6 +183,16 @@ final class Patch {
         for (i, o) in objs.enumerated() {
             let gx = min(cols - 1, max(0, Int((o.x + 48) / C))), gy = min(rows - 1, max(0, Int((o.y + 48) / C)))
             grid[gy * cols + gx].append(Int32(i))
+        }
+        // dew drops sit on some of the upper clover leaves (seen only at Night)
+        var dr = Rand(19)
+        let leafy = objs.indices.filter { objs[$0].kind == .top || objs[$0].kind == .mid }
+        if !leafy.isEmpty {
+            dew = (0..<Int((90 * area).rounded())).map { _ in
+                let i = leafy[min(leafy.count - 1, Int(dr.next() * Float(leafy.count)))], o = objs[i]
+                let a = dr.next() * .pi * 2, rr = o.s * 0.22 * dr.next().squareRoot()
+                return Dew(obj: Int32(i), dx: cos(a) * rr, dy: sin(a) * rr, speed: 0.9 + dr.next() * 2.4, phase: dr.next() * 60)
+            }
         }
         var mr = Rand(3)
         motes = (0..<Int(26 * area.squareRoot())).map { _ in
@@ -331,6 +352,24 @@ final class Patch {
         for (id, var w) in wins where w.pinned && w.rect.intersects(grown) { w.pinned = false; w.still = 0; wins[id] = w }
     }
 
+    /// A selection rectangle dragged out on the desktop was let go: it settles on the grass like a
+    /// sheet of glass, pressing everything under it flat (the middle springs back last), with a small gust.
+    func stamp(_ r: CGRect) {
+        let r = r.intersection(CGRect(x: 0, y: 0, width: CGFloat(W), height: CGFloat(H)))
+        guard r.width >= 10, r.height >= 10 else { return }
+        let (x0, y0, x1, y1) = edges(r, inset: 0)
+        let cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
+        forCells(x0, y0, x1, y1) { i in
+            let o = objs[i]
+            let ix = min(o.x - x0, x1 - o.x), iy = min(o.y - y0, y1 - o.y)
+            guard ix > 0 && iy > 0 else { return }
+            let nx = o.x - cx, ny = o.y - cy, nl = max(hypotf(nx, ny), 1)
+            push(i, 1, nx / nl * 0.7, ny / nl * 0.7, 0.28)
+            objs[i].hold = max(o.hold, 0.4 + min(min(ix, iy), 120) / 100 + o.rate * 0.35)
+        }
+        drop(r, scale: 0.55)
+    }
+
     /// True if the point is under a window.
     func covered(_ p: SIMD2<Float>) -> Bool {
         for (_, w) in wins where w.rect.contains(CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))) { return true }
@@ -379,11 +418,11 @@ final class Patch {
 
     /// A window was let go: a ring of pressure runs out from under it, with dust, leaflets and petals.
     private var drops = 0
-    private func drop(_ r: CGRect) {
+    private func drop(_ r: CGRect, scale: Float = 1) {
         drops += 1
-        let str = settings.wave, R = settings.reach
+        let str = settings.wave * scale, R = settings.reach
         if str <= 0 { return }
-        ripples.append(Ripple(rect: r, t0: t, hit: []))
+        ripples.append(Ripple(rect: r, t0: t, hit: [], str: str))
         let w = Float(r.width), h = Float(r.height), x = Float(r.minX), y = Float(r.minY)
         let per = 2 * (w + h), cm = min(1.6, str), vs = (0.6 + 0.4 * str) * (R / 160).squareRoot()
         func edge() -> (Float, Float, Float, Float) {
@@ -522,10 +561,10 @@ final class Patch {
             wins[id] = w
         }
 
-        let str = settings.wave, R = settings.reach, D = Double(0.3 + R / 530)
+        let R = settings.reach, D = Double(0.3 + R / 530)
         var k = 0
         while k < ripples.count {
-            let age = t - ripples[k].t0
+            let age = t - ripples[k].t0, str = ripples[k].str
             if age > D || str <= 0 { ripples.remove(at: k); continue }
             let u = Float(age / D), rad = 0.55 * R * u, amp = min(0.9, 0.5 * str) * (1 - u)
             pressRim(ripples[k].rect, rad - 14, rad + 14, amp * 0.7, 0.1)
@@ -533,7 +572,7 @@ final class Patch {
             k += 1
         }
 
-        var stepped = 0
+        var stepped = 0, deepStepped = 0
         let on = last != nil && pres > 0.01, ncx = cx, ncy = cy   // a cursor resting still stops counting
         for i in objs.indices {
             let o = objs[i]
@@ -542,7 +581,14 @@ final class Patch {
             if !near && resting && o.fl <= 0 && o.bounce == 0 && o.ox == 0 && o.oy == 0 && o.ovx == 0 && o.ovy == 0 && o.ra == 0 && o.rv == 0 { continue }
             stepObj(i, dt, mem)
             stepped += 1
+            if o.kind == .deep { deepStepped += 1 }
         }
+        // the parting around resting windows moves the deep clover too
+        var es: [SIMD4<Float>] = []
+        for w in wins.values where w.part > 0.01 { es.append(SIMD4(Float(w.rect.minX + w.rect.maxX * 3), Float(w.rect.minY + w.rect.maxY * 3), w.part, 0)) }
+        for g in partGhosts { es.append(SIMD4(Float(g.rect.minX + g.rect.maxX * 3), Float(g.rect.minY + g.rect.maxY * 3), g.part, 1)) }
+        es.sort { ($0.x, $0.y, $0.w) < ($1.x, $1.y, $1.w) }
+        if deepStepped > 0 || es != lastEdges { underVersion &+= 1; lastEdges = es }
 
         // particles
         petals.removeAll { p in p.life + dt > p.max }
@@ -568,18 +614,87 @@ final class Patch {
             motes[i].x += motes[i].vx * dt; motes[i].y += motes[i].vy * dt; motes[i].life += dt
             if motes[i].x > W + 20 || motes[i].y < -20 { motes[i].x = -10; motes[i].y = H * (120 + rnd() * 800) / 900 }
         }
+        if nightAmount > 0.01 && settings.fireflies { stepFlies(dt) } else if !flies.isEmpty { flies = [] }
         busy = stepped + petals.count + puffs.count + ripples.count * 50 + moving * 50 + parting * 50 + (on ? 100 : 0)
         if Renderer.debug {
             debugInfo = "stepped \(stepped), windows \(wins.count) (pinned \(wins.values.filter { $0.pinned }.count), lifted \(moving)), cursor \(on), particles \(petals.count + puffs.count), ripples \(ripples.count), landings so far \(drops)"
         }
     }
 
+    /// Fireflies wander slowly, and veer away from the cursor.
+    private func stepFlies(_ dt: Float) {
+        let want = Int((7 * (W * H / (1440 * 900))).rounded())
+        while flies.count < want {
+            flies.append(Firefly(x: rnd() * W, y: H * 0.12 + rnd() * H * 0.78, vx: 0, vy: 0,
+                                 phase: rnd() * 9, period: 2.4 + rnd() * 3, seed: rnd() * 99, r: 7 + rnd() * 5))
+        }
+        let tt = Float(t.truncatingRemainder(dividingBy: 10000)), on = last != nil
+        for i in flies.indices {
+            var f = flies[i]
+            let ax = sin(tt * 0.37 + f.seed) * 14 + sin(tt * 0.91 + f.seed * 2) * 8
+            let ay = cos(tt * 0.29 + f.seed * 3) * 10 + sin(tt * 0.73 + f.seed) * 6
+            var fx = (ax - f.vx) * 0.8, fy = (ay - f.vy) * 0.8
+            if on {
+                let dx = f.x - cx, dy = f.y - cy, d = hypotf(dx, dy)
+                if d < 160 && d > 1 { let k = (1 - d / 160) * 260 * pres; fx += dx / d * k; fy += dy / d * k }
+            }
+            f.vx += fx * dt; f.vy += fy * dt; f.x += f.vx * dt; f.y += f.vy * dt
+            if f.x < -30 { f.x = W + 30 } else if f.x > W + 30 { f.x = -30 }
+            if f.y < -30 { f.y = H + 30 } else if f.y > H + 30 { f.y = -30 }
+            flies[i] = f
+        }
+    }
+
+    /// The night's own light, drawn after the grade (added on, so it glows): dew catching the moon,
+    /// and fireflies. Returns how many sprites were written.
+    func emitGlow(into out: UnsafeMutablePointer<Instance>, capacity: Int) -> Int {
+        guard nightAmount > 0.01, settings.dew || settings.fireflies else { return 0 }
+        var n = 0
+        let night = nightAmount
+        @inline(__always) func put(_ pos: SIMD2<Float>, _ w: Float, _ h: Float, _ a0: Float, _ cell: Int, _ tint: UInt32) {
+            let a = a0 * night
+            if n < capacity && a > 0.004 { out[n] = Instance(pos: pos, ax: SIMD2(w, 0), ay: SIMD2(0, h), alpha: min(1, a), cell: UInt32(cell), tint: tint); n += 1 }
+        }
+        let pc = meta.particles, tt = Float(t.truncatingRemainder(dividingBy: 10000))
+        if settings.dew {
+            let moon = rgba8(226, 238, 255)
+            for d in dew {
+                let o = objs[Int(d.obj)]
+                let shaken = 1 - min(1, o.p * 2.5)             // pressed clover loses its dew for a while
+                guard shaken > 0 else { continue }
+                var tw = 0.5 + 0.5 * sin(tt * d.speed + d.phase); tw = tw * tw * tw * shaken
+                guard tw > 0.02 else { continue }
+                let pp = min(1, o.p), w = wind(o.x, o.y) * (1 - 0.8 * pp)
+                let at = SIMD2(o.x + w * 30 + o.lx * 11 * sz * pp + o.ox + d.dx, o.y + o.ly * 11 * sz * pp + o.oy + d.dy)
+                put(at, 11, 11, tw * 0.22, pc.soft, moon)               // halo
+                put(at, 15, 1.3, tw * 0.3, pc.soft, moon)               // a faint four-point star
+                put(at, 1.3, 15, tw * 0.3, pc.soft, moon)
+                put(at, 2.6, 2.6, tw * 0.95, pc.disc, white)            // the bead
+            }
+        }
+        if settings.fireflies {
+            for f in flies {
+                let u = (tt + f.phase).truncatingRemainder(dividingBy: f.period) / f.period
+                let glow = u < 0.28 ? sin(u / 0.28 * .pi) : 0, g = glow * glow * 0.9
+                guard g > 0.01 else { continue }
+                let at = SIMD2(f.x, f.y)
+                put(at, f.r * 9, f.r * 9, g * 0.35, pc.soft, rgba8(110, 150, 50))    // the grass it lights
+                put(at, f.r * 2.6, f.r * 2.6, g * 0.6, pc.soft, rgba8(200, 255, 107))
+                put(at, 3.2, 3.2, g, pc.disc, rgba8(236, 255, 190))
+            }
+        }
+        return n
+    }
+
     // MARK: - drawing
 
     private static func backOut(_ k0: Float) -> Float { let s: Float = 1.9, k = k0 - 1; return k * k * ((s + 1) * k + s) + 1 }
 
-    /// Writes this frame's sprites, back to front. Returns how many were written.
-    func emit(into out: UnsafeMutablePointer<Instance>, capacity: Int) -> Int {
+    enum Layer { case under, over }
+
+    /// Writes this frame's sprites of one layer, back to front. Returns how many were written.
+    /// `.under` is the deep clover and the faded flowers; `.over` is everything drawn on top of them.
+    func emit(into out: UnsafeMutablePointer<Instance>, capacity: Int, layer: Layer) -> Int {
         var n = 0
         @inline(__always) func put(_ pos: SIMD2<Float>, _ ax: SIMD2<Float>, _ ay: SIMD2<Float>, _ a: Float, _ cell: UInt32, _ tint: UInt32 = white) {
             if n < capacity && a > 0.003 { out[n] = Instance(pos: pos, ax: ax, ay: ay, alpha: min(1, a), cell: cell, tint: tint); n += 1 }
@@ -589,7 +704,7 @@ final class Patch {
         }
         let info = meta.info
         let shdA = info.shdA, silA = info.silA, deepA = info.deepA
-        var fadedDone = false
+        var fadedDone = layer == .over
         // resting windows: the grass along their edges leans away (pushed aside, slightly shaded)
         var edges: [SIMD4<Float>] = [], amts: [Float] = []
         for w in wins.values where w.part > 0.01 { edges.append(SIMD4(Float(w.rect.minX), Float(w.rect.minY), Float(w.rect.maxX), Float(w.rect.maxY))); amts.append(w.part) }
@@ -624,6 +739,7 @@ final class Patch {
             if o.bounce != 0 { let bt = Float(t - o.bounce); bump = 0.1 * sin(bt * 12) * exp(-bt * 3.2) }
 
             if o.kind == .deep {
+                if layer == .over { continue }
                 let clampD = { (v: Float) in max(-12, min(12, v)) }
                 let (px, py, pnx, pny, pk) = edges.isEmpty ? (0, 0, 0, 0, 0) : part(o.x, o.y)
                 let X = o.x + clampD(o.lx * 9 * sz * p + o.ox) + px * 0.7, Y = o.y + clampD(o.ly * 9 * sz * p + o.oy) + py * 0.7
@@ -641,6 +757,7 @@ final class Patch {
                 fadedDone = true
                 for f in faded { put(SIMD2(f.x, f.y), SIMD2(f.s, 0), SIMD2(0, f.s), 0.5, f.cell) }
             }
+            if layer == .under { return n }
             if o.lucky && found {
                 let rr = o.s * 0.9, a = 0.5 + 0.15 * sin(Float(t) * 2)
                 put(SIMD2(o.x, o.y), SIMD2(rr * 2, 0), SIMD2(0, rr * 2), a, UInt32(meta.particles.soft), rgba8(255, 236, 168))
@@ -721,5 +838,5 @@ final class Patch {
     }
 
     /// Upper bound on sprites per frame.
-    var instanceCapacity: Int { objs.count * 5 + faded.count + 300 * 3 + 200 + motes.count * 2 + 64 }
+    var instanceCapacity: Int { objs.count * 5 + faded.count + 300 * 3 + 200 + motes.count * 2 + dew.count * 4 + 64 * 3 + 64 }
 }

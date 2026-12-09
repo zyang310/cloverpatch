@@ -17,6 +17,8 @@ final class WindowTracker {
     // a drag: the left button is held and windows that moved since it went down are "lifted"
     private var buttonDown = false
     private var dragged: Set<Int> = []
+    /// A window moved while the button was held (since it last went down): that press was a window drag.
+    private(set) var movedDuringPress = false
     private var lastPoll: CFTimeInterval = 0
     // Mission Control / App Exposé: the Dock lays a screen-sized window over everything while it
     // shrinks the windows into thumbnails and back. None of that is a window moving on the desk.
@@ -30,14 +32,27 @@ final class WindowTracker {
         if shown { hiddenDesks.remove(ObjectIdentifier(owner)) } else { hiddenDesks.insert(ObjectIdentifier(owner)) }
     }
 
+    // screens drawing right now; with none (paused, covered, asleep) the windows are checked only once a second
+    private var drawing: Set<ObjectIdentifier> = []
+    func setDrawing(_ owner: AnyObject, _ on: Bool) {
+        let was = !drawing.isEmpty
+        if on { drawing.insert(ObjectIdentifier(owner)) } else { drawing.remove(ObjectIdentifier(owner)) }
+        if was != !drawing.isEmpty && timer != nil { schedule() }
+    }
+    private func schedule() {
+        timer?.invalidate()
+        let active = !drawing.isEmpty
+        timer = Timer.scheduledTimer(withTimeInterval: active ? 1.0 / 12 : 1, repeats: true) { [weak self] _ in self?.poll() }
+        timer?.tolerance = active ? 0.02 : 0.5
+    }
+
     func start() {
         // windows that already exist (on other Spaces too) aren't "opened" when they first come into view
         if let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] {
             for w in all where (w[kCGWindowLayer as String] as? Int) == 0 { if let id = w[kCGWindowNumber as String] as? Int { everSeen.insert(id) } }
         }
         poll()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 12, repeats: true) { [weak self] _ in self?.poll() }
-        timer?.tolerance = 0.02
+        schedule()
     }
     func stop() { timer?.invalidate(); timer = nil }
 
@@ -48,6 +63,7 @@ final class WindowTracker {
         let now = CACurrentMediaTime()
         if down != buttonDown {
             buttonDown = down
+            if down { movedDuringPress = false }
             if !down {
                 poll()                                  // where the windows ended up
                 for id in dragged { lastSeen[id]?.changed = 0 }
@@ -99,7 +115,7 @@ final class WindowTracker {
             var changed: CFTimeInterval = 0
             if let prev = lastSeen[id], !settle {   // just out of an overview: wherever they are now is where they lie
                 changed = prev.rect.origin == r.origin ? prev.changed : now
-                if buttonDown && prev.rect.origin != r.origin { dragged.insert(id) }
+                if buttonDown && prev.rect.origin != r.origin { dragged.insert(id); movedDuringPress = true }
             }
             seen[id] = (r, changed)
             // held by the mouse: lifted until the button is released, even if it pauses mid-drag;
@@ -187,6 +203,7 @@ final class ScreenPatch: NSObject {
     func close() {
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+        tracker?.setDrawing(self, false)
         view.isPaused = true
         window.orderOut(nil)
         window.close()
@@ -230,6 +247,14 @@ final class ScreenPatch: NSObject {
     private var inside = false
     private var lastMouse = NSPoint(x: -1, y: -1)
 
+    /// A rectangle dragged out on the desktop from `a` to `b` (Cocoa points) was let go.
+    func stamp(from a: NSPoint, to b: NSPoint) {
+        let p = local(fromCocoa: a), q = local(fromCocoa: b)
+        let r = CGRect(x: CGFloat(min(p.x, q.x)), y: CGFloat(min(p.y, q.y)), width: CGFloat(abs(p.x - q.x)), height: CGFloat(abs(p.y - q.y)))
+        guard r.intersects(CGRect(origin: .zero, size: screen.frame.size)) else { return }
+        renderer.patch.stamp(r)
+    }
+
     func click(at p: NSPoint) {
         guard isOverGrass(p) else { return }
         renderer.patch.click(local(fromCocoa: p))
@@ -246,9 +271,15 @@ final class ScreenPatch: NSObject {
         let hidden = !window.occlusionState.contains(.visible)
         let stop = paused || hidden
         if !paused { tracker?.setDesk(self, shown: !hidden) }
+        tracker?.setDrawing(self, !stop)
+        if Renderer.debug { print("[clover] screen \(screen.localizedName): \(stop ? "paused" : "drawing") (paused \(paused), hidden \(hidden))"); fflush(stdout) }
         if view.isPaused != stop {
             view.isPaused = stop
-            if !stop { renderer.resetClock() }
+            if stop {
+                // nothing to show: give back the screen-sized buffers until it is seen again
+                view.releaseDrawables()
+                renderer.releaseCaches()
+            } else { renderer.resetClock() }
         }
     }
 }

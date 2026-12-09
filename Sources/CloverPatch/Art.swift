@@ -49,12 +49,18 @@ final class StyleArt {
         let dir = StyleArt.resourcesURL().appendingPathComponent(key)
         meta = try JSONDecoder().decode(ArtMeta.self, from: Data(contentsOf: dir.appendingPathComponent("meta.json")))
         atlas = try StyleArt.texture(dir.appendingPathComponent("atlas.png"), device: device, mipmaps: true)
-        ground = try StyleArt.texture(dir.appendingPathComponent("ground.jpg"), device: device, mipmaps: true)
+        // the ground is shown at about its own size (and only through gaps), so it needs no mipmaps
+        ground = try StyleArt.texture(dir.appendingPathComponent("ground.jpg"), device: device, mipmaps: false)
     }
 
     /// Loads an image as premultiplied RGBA (so mipmaps don't get dark fringes), keeping its sRGB values as they are.
     static func texture(_ url: URL, device: MTLDevice, mipmaps: Bool) throws -> MTLTexture {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+        // the decoded picture and the staging copy are big: let them go as soon as the upload is done
+        try autoreleasepool { try load(url, device: device, mipmaps: mipmaps) }
+    }
+
+    private static func load(_ url: URL, device: MTLDevice, mipmaps: Bool) throws -> MTLTexture {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
             throw NSError(domain: "CloverPatch", code: 1, userInfo: [NSLocalizedDescriptionKey: "Can't read \(url.path)"])
         }
@@ -78,8 +84,7 @@ final class StyleArt {
         sdesc.storageMode = .shared
         let staging = device.makeTexture(descriptor: sdesc)!
         bytes.withUnsafeBytes { staging.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4) }
-        let q = device.makeCommandQueue()!
-        let cb = q.makeCommandBuffer()!
+        let cb = GPU.shared.queue.makeCommandBuffer()!
         let blit = cb.makeBlitCommandEncoder()!
         blit.copy(from: staging, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: w, height: h, depth: 1),
                   to: tex, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin())
@@ -87,6 +92,7 @@ final class StyleArt {
         blit.endEncoding()
         cb.commit()
         cb.waitUntilCompleted()
+        staging.setPurgeableState(.empty)   // give its memory back now, not when Metal gets round to it
         return tex
     }
 }
