@@ -1,6 +1,6 @@
 # Clover Patch
 
-Website and download: https://zyang310.github.io/cloverpatch/
+Website and download: https://cloverpatch.garden
 
 A live wallpaper for macOS: a clover patch seen from above, drawn behind your desktop icons.
 Move the cursor over the desktop and the clovers part, flatten and spring back; windows press
