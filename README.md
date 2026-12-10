@@ -84,7 +84,7 @@ To make a build that other Macs will open without warnings:
    ```
 
    This produces `build/Clover Patch.app` and `build/Clover-Patch-<version>.dmg`, both stapled.
-   Hand out the DMG. Set the version with `VERSION=0.2 BUILD=2 scripts/notarize.sh`.
+   Hand out the DMG. Set the version with `VERSION=0.3 BUILD=3 scripts/notarize.sh`.
 
 ## Updates
 
