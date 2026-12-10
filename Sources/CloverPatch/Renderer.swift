@@ -115,6 +115,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         self.settings = settings
         art = try StyleArt.load(settings.styleKey, device: GPU.shared.device)
         patch = Patch(width: Float(size.width), height: Float(size.height), settings: settings, meta: art.meta, calm: calm)
+        Footprint.log("patch")
         super.init()
         refreshSky(force: true)
     }

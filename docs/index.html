@@ -27,7 +27,8 @@ body{background:#3b5a2e;color:var(--ink);font:15px/1.4 Nunito,system-ui,sans-ser
 #cv{position:absolute;left:0;top:0;touch-action:none}
 .fx{position:absolute;inset:0;pointer-events:none}
 #vig{background:radial-gradient(ellipse at 50% 45%,rgba(0,0,0,0) 55%,rgba(70,52,34,.28) 100%)}
-#grain{width:100%;height:100%;mix-blend-mode:multiply;opacity:.03}
+/* plain blending: a multiply blend here would make the browser re-blend the whole screen every frame */
+#grain{width:100%;height:100%;opacity:.03}
 
 /* menu bar: frosted meadow glass, warm and lit from above */
 #bar{position:fixed;top:0;left:0;right:0;height:30px;z-index:60;display:flex;align-items:center;padding:0 8px;white-space:nowrap;font:13px/1 var(--mac);-webkit-font-smoothing:antialiased;
@@ -89,7 +90,8 @@ box-shadow:0 0 0 .5px light-dark(rgba(60,85,40,.28),rgba(255,255,240,.16)),inset
 .win{position:absolute;z-index:20;border-radius:12px;overflow:hidden;background:var(--win);cursor:default;touch-action:none;user-select:none;-webkit-user-select:none;
 font:calc(13px*var(--u))/1.35 var(--mac);-webkit-font-smoothing:antialiased;
 box-shadow:0 1px 3px rgba(30,40,20,.1),0 0 0 .5px rgba(0,0,0,.18),inset 0 0 0 1px light-dark(rgba(255,255,255,.6),rgba(255,255,240,.07));
-backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);transition:transform .34s cubic-bezier(.3,1.7,.55,1)}
+transition:transform .34s cubic-bezier(.3,1.7,.55,1)}
+/* no backdrop blur on the windows: they are nearly opaque, and blurring the live patch behind them every frame is costly */
 .win.lift{transform:scale(1.015)}
 .win[hidden]{display:none}
 .win.enter{animation:enter .55s cubic-bezier(.2,.9,.3,1) both}
@@ -858,7 +860,7 @@ class Component extends DCLogic {
   /* ---------- scene ---------- */
   build() {
     if (!this.canvas) return;
-    const d = Math.min(2, Math.max(1, (window.devicePixelRatio || 1) * (this.fit || 1)));
+    const d = Math.min(this.maxDpr || 2, Math.max(1, (window.devicePixelRatio || 1) * (this.fit || 1)));
     this.dpr = d;
     this.canvas.width = 1440 * d; this.canvas.height = 900 * d;
     this.ctx = this.canvas.getContext('2d');
@@ -1010,11 +1012,26 @@ class Component extends DCLogic {
       this.raf = requestAnimationFrame(step);
       if (document.hidden || !this.ctx) return;
       if (this.prevTs && ts - this.prevTs < 20) return;
+      const gap = this.prevTs ? ts - this.prevTs : 0;
       const dt = this.prevTs ? Math.min(0.1, (ts - this.prevTs) / 1000) : 0.016;
       this.prevTs = ts; this.t += dt;
       this.frame(dt);
+      this.pace(gap);
     };
     this.raf = requestAnimationFrame(step);
+  }
+  // a machine that can't keep up (frames ~40ms apart or worse) gets a canvas with fewer pixels to fill each frame
+  pace(gap) {
+    if (!gap || gap > 250 || this.t < (this.paceFrom ?? 3) || this.dpr <= 1) return;
+    const q = this.paceQ || (this.paceQ = { n: 0, sum: 0 });
+    q.n++; q.sum += gap;
+    if (q.n < 60) return;
+    const avg = q.sum / q.n;
+    q.n = q.sum = 0;
+    if (avg < 40) return;
+    this.maxDpr = this.dpr > 1.5 ? 1.5 : 1;
+    this.build();
+    this.paceFrom = this.t + 2;
   }
 
   /* ---------- interaction ---------- */
@@ -1226,6 +1243,18 @@ class Component extends DCLogic {
   }
 
   /* ---------- per frame ---------- */
+  // what can't be seen isn't drawn: the windows are nearly opaque, and the patch is cropped to fill the screen
+  setOccluders() {
+    this.occ = [];
+    for (const w of this.state.wins) if (w.solid) this.occ.push([w.x + 12, w.y + 12, w.x + w.w - 12, w.y + w.h - 12]);
+  }
+  hiddenBox(x0, y0, x1, y1) {
+    const v = this.view;
+    if (v && (x1 < v[0] || x0 > v[2] || y1 < v[1] || y0 > v[3])) return true;
+    for (const r of this.occ || []) if (x0 > r[0] && x1 < r[2] && y0 > r[1] && y1 < r[3]) return true;
+    return false;
+  }
+  hidden(x, y, e) { return this.hiddenBox(x - e, y - e, x + e, y + e); }
   wind(x, y, t) {
     const B = (this.props.breeze ?? 0.5) * (this.calm ? 0.2 : 1);
     return B * 0.075 * (Math.sin(t * 1.1 - x * 0.0065 + y * 0.002) * 0.65 + Math.sin(t * 0.43 - x * 0.0021 - y * 0.003 + 1.7) * 0.35);
@@ -1277,9 +1306,11 @@ class Component extends DCLogic {
     const b = this.bctx, d = this.dpr, T = this.T;
     let n = 0;
     for (const k of this.dirty) {
-      if (n++ >= 24) break;
-      this.dirty.delete(k);
+      if (n >= 24) break;
       const tx = (k % this.tc) * T, ty = Math.floor(k / this.tc) * T;
+      // a tile out of sight stays dirty and is repainted once it can be seen again
+      if (this.hiddenBox(tx, ty, tx + T, ty + T)) continue;
+      n++; this.dirty.delete(k);
       b.save();
       b.setTransform(d, 0, 0, d, 0, 0); b.beginPath(); b.rect(tx, ty, T, T); b.clip();
       b.setTransform(1, 0, 0, 1, 0, 0); b.globalAlpha = 1;
@@ -1353,6 +1384,8 @@ class Component extends DCLogic {
     const w = this.wind(o.x, o.y, t) * (1 - 0.8 * p);
     const sc = o.s * (o.flower ? 1 - 0.35 * p : 1 - 0.26 * p) * (1 + bump);
     const X = o.x + w * 30 + o.lx * 11 * this.sz * p + o.ox, Y = o.y + o.ly * 11 * this.sz * p + o.oy;
+    // nothing to draw if it lies wholly under a window or off the screen (its reach covers the shadow and the lean)
+    if (!o.lucky && this.hidden(X, Y, 0.83 * sc + 6.5 + 0.55 * (Math.abs(o.ox) + Math.abs(o.oy)))) return;
     const ang = w + (o.lx * 0.25 - o.ly * 0.1) * p + bump * 0.8 + o.ra;
     const cs = Math.cos(ang) * d, sn = Math.sin(ang) * d;
     if (o.shd) {
@@ -1391,6 +1424,7 @@ class Component extends DCLogic {
     const ctx = this.ctx, d = this.dpr, t = this.t;
     const L = this.light();
     const mem = this.props.trail ?? 6;
+    this.setOccluders();
     this.cOn = !!this.last;
     if (this.cOn) { const kc = Math.min(1, dt * 22); this.cx += (this.last.x - this.cx) * kc; this.cy += (this.last.y - this.cy) * kc; }
     this.spd = (this.spd || 0) * Math.exp(-dt * 5);
@@ -1689,8 +1723,11 @@ wins.forEach((w) => {
     e.preventDefault(); w.x += s[0]; w.y += s[1]; clamp(w); w.moved = true; put(w); front(w); comp.lift[w.id] = 0.5;
   });
 });
+/* a window hides the grass under it only once it has faded in */
+wins.forEach((w) => w.el.addEventListener('animationend', (e) => { if (e.target === w.el) w.settled = true; }));
 function setDown(w, delay) {
   w.open = true; w.el.hidden = false; front(w);
+  w.settled = matchMedia('(prefers-reduced-motion: reduce)').matches;
   w.el.classList.remove('enter'); void w.el.offsetWidth; w.el.style.animationDelay = delay + 'ms'; w.el.classList.add('enter');
   setTimeout(() => { comp.lift[w.id] = 1; }, delay + 140);
 }
@@ -1704,10 +1741,14 @@ comp.frame = (dt) => {
   if (paused) return;
   comp.state.wins = wins.filter((w) => w.open).map((w) => {
     const r = w.el.getBoundingClientRect(), p = toWorld(r.left, r.top);
-    return { id: w.id, x: p.x, y: p.y, w: r.width / fit.s, h: r.height / fit.s };
+    return { id: w.id, x: p.x, y: p.y, w: r.width / fit.s, h: r.height / fit.s, solid: !!w.settled };
   });
+  const a = toWorld(0, 0), b = toWorld(innerWidth, innerHeight);
+  comp.view = [a.x, a.y, b.x, b.y];
   baseFrame(dt);
 };
+/* the canvas fills the stage exactly, so screen points map to the patch without asking the layout */
+comp.toLocal = (e) => toWorld(e.clientX, e.clientY);
 const basePress = comp.pressAt.bind(comp);
 comp.pressAt = (...a) => { const n = comp.petals.length; basePress(...a); if (comp.petals.length > n) tick('petals'); };
 
@@ -1727,10 +1768,10 @@ cv.addEventListener('pointermove', (e) => {
   comp.onMove(e);
   if (lastP) { swept += Math.hypot(e.clientX - lastP.x, e.clientY - lastP.y); if (swept > 600) tick('sweep'); }
   lastP = { x: e.clientX, y: e.clientY };
-  const o = onClover(comp.toLocal(e));
-  cv.style.cursor = o ? 'pointer' : '';
+  const o = onClover(comp.toLocal(e)), cur = o ? 'pointer' : '';
+  if (cv.style.cursor !== cur) cv.style.cursor = cur;
   if (o && dl.hidden) { const c = screenOf(o); tip.hidden = false; tip.style.left = c.x + 'px'; tip.style.top = (c.y + c.r + 6) + 'px'; }
-  else tip.hidden = true;
+  else if (!tip.hidden) tip.hidden = true;
 });
 cv.addEventListener('pointerdown', (e) => { closeMenus(); comp.onDown(e); });
 cv.addEventListener('pointerup', comp.onUp);

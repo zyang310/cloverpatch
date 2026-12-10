@@ -51,11 +51,12 @@ final class StyleArt {
         atlas = try StyleArt.texture(dir.appendingPathComponent("atlas.png"), device: device, mipmaps: true)
         // the ground is shown at about its own size (and only through gaps), so it needs no mipmaps
         ground = try StyleArt.texture(dir.appendingPathComponent("ground.jpg"), device: device, mipmaps: false)
+        Footprint.log("artwork loaded")
     }
 
     /// Loads an image as premultiplied RGBA (so mipmaps don't get dark fringes), keeping its sRGB values as they are.
     static func texture(_ url: URL, device: MTLDevice, mipmaps: Bool) throws -> MTLTexture {
-        // the decoded picture and the staging copy are big: let them go as soon as the upload is done
+        // the decoded picture is big: let it go as soon as the upload is done
         try autoreleasepool { try load(url, device: device, mipmaps: mipmaps) }
     }
 
@@ -65,13 +66,18 @@ final class StyleArt {
             throw NSError(domain: "CloverPatch", code: 1, userInfo: [NSLocalizedDescriptionKey: "Can't read \(url.path)"])
         }
         let w = img.width, h = img.height
-        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        // decode straight into memory the GPU can read, so the picture is held once, not three times
+        // (our own pages, handed back to the system the moment the GPU has copied them)
+        let length = (w * h * 4 + Int(vm_page_size) - 1) / Int(vm_page_size) * Int(vm_page_size)
+        var page: vm_address_t = 0
+        guard vm_allocate(mach_task_self_, &page, vm_size_t(length), VM_FLAGS_ANYWHERE) == KERN_SUCCESS,
+              let raw = UnsafeMutableRawPointer(bitPattern: page) else { throw NSError(domain: "CloverPatch", code: 2) }
+        defer { vm_deallocate(mach_task_self_, page, vm_size_t(length)) }
+        guard let staging = device.makeBuffer(bytesNoCopy: raw, length: length, options: .storageModeShared, deallocator: nil) else { throw NSError(domain: "CloverPatch", code: 2) }
         let cs = CGColorSpace(name: CGColorSpace.sRGB)!
-        bytes.withUnsafeMutableBytes { buf in
-            let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-            ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-        }
+        guard let ctx = CGContext(data: staging.contents(), width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw NSError(domain: "CloverPatch", code: 3) }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
         let levels = mipmaps ? Int(log2(Double(max(w, h)))) + 1 : 1
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: mipmaps)
         desc.mipmapLevelCount = levels
@@ -79,20 +85,30 @@ final class StyleArt {
         desc.storageMode = .private
         guard let tex = device.makeTexture(descriptor: desc) else { throw NSError(domain: "CloverPatch", code: 2) }
 
-        // upload through a shared staging texture, then build the mip chain on the GPU
-        let sdesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
-        sdesc.storageMode = .shared
-        let staging = device.makeTexture(descriptor: sdesc)!
-        bytes.withUnsafeBytes { staging.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4) }
+        // copy it into the GPU's own layout, then build the mip chain there
         let cb = GPU.shared.queue.makeCommandBuffer()!
         let blit = cb.makeBlitCommandEncoder()!
-        blit.copy(from: staging, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: w, height: h, depth: 1),
-                  to: tex, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin())
+        blit.copy(from: staging, sourceOffset: 0, sourceBytesPerRow: w * 4, sourceBytesPerImage: w * h * 4,
+                  sourceSize: MTLSize(width: w, height: h, depth: 1), to: tex, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin())
         if mipmaps { blit.generateMipmaps(for: tex) }
         blit.endEncoding()
         cb.commit()
         cb.waitUntilCompleted()
-        staging.setPurgeableState(.empty)   // give its memory back now, not when Metal gets round to it
         return tex
+    }
+}
+
+/// Memory in use and the most it has been (MB), as Activity Monitor counts it. For CLOVER_DEBUG.
+enum Footprint {
+    static func now() -> (now: Double, peak: Double) {
+        var info = task_vm_info_data_t()
+        var n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let r = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) } }
+        guard r == KERN_SUCCESS else { return (0, 0) }
+        return (Double(info.phys_footprint) / 1_048_576, Double(info.ledger_phys_footprint_peak) / 1_048_576)
+    }
+    static func log(_ what: String) {
+        guard Renderer.debug else { return }
+        let f = now(); print(String(format: "memory %@: %.0f MB (peak %.0f MB)", what, f.now, f.peak))
     }
 }

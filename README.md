@@ -138,6 +138,8 @@ Set `CLOVER_DEBUG=1` when running the app binary to print frame rate and activit
 - Stops drawing entirely when the desktop is hidden (windows covering it, screen asleep, locked),
   gives back its screen-sized buffers, and checks the windows once a second instead of 12 times.
 - Grass flattened under a window that has stopped moving is held in place rather than simulated.
+- The artwork is decoded straight into memory the GPU reads, and that copy is handed back as soon
+  as it's uploaded, so the images are never held two or three times over.
 - Only other windows' positions are read (no titles or contents), which needs no permission.
 
 ## Layout

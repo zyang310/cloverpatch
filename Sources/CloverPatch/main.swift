@@ -381,6 +381,7 @@ enum Snapshot {
                 }
                 let n = Double(nb - 10)
                 print(String(format: "bench %dx%d px, %@: %.2f ms CPU, %.2f ms GPU per frame (%d clovers)", pw, ph, cursor ? "cursor sweeping" : "idle", cpu / n * 1000, gpu / n * 1000, p.objs.count))
+                Footprint.log("after frames")
                 return 0
             }
             let t0 = CACurrentMediaTime()
@@ -391,6 +392,7 @@ enum Snapshot {
             CGImageDestinationAddImage(dest, img, nil)
             CGImageDestinationFinalize(dest)
             print(String(format: "wrote %@ — %d clovers, first frame %.1f ms", out, p.objs.count, ms))
+            Footprint.log("after rendering")
             if settings.followTime, let (rise, set) = Sky.sunTimes(on: Renderer.clock()) {
                 let f = DateFormatter(); f.dateFormat = "HH:mm"
                 print("  sunrise \(f.string(from: rise)), sunset \(f.string(from: set)); now: \(r.sky)")
