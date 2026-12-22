@@ -24,7 +24,8 @@ html,body{margin:0;height:100%;overflow:hidden}
 body{background:#3b5a2e;color:var(--ink);font:15px/1.4 Nunito,system-ui,sans-serif}
 :focus-visible{outline:2px solid #8fb46a;outline-offset:2px}
 #stage{position:fixed;inset:0;overflow:hidden}
-#cv{position:absolute;left:0;top:0;touch-action:none}
+#cv,#glcv{position:absolute;left:0;top:0;touch-action:none}
+#glcv{pointer-events:none}
 .fx{position:absolute;inset:0;pointer-events:none}
 #vig{background:radial-gradient(ellipse at 50% 45%,rgba(0,0,0,0) 55%,rgba(70,52,34,.28) 100%)}
 #grain{width:100%;height:100%;mix-blend-mode:multiply;opacity:.03}
@@ -185,7 +186,7 @@ backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);animation:pop .3s 
 </head>
 <body>
 <div id="stage" aria-hidden="true">
- <canvas id="cv"></canvas>
+ <canvas id="cv"></canvas><canvas id="glcv" hidden></canvas>
  <div class="fx" id="haze"></div>
  <div class="fx" id="tint"></div>
  <div class="fx" id="vig"></div>
@@ -284,6 +285,184 @@ try { const s = JSON.parse(localStorage.getItem('cloverpatch.site') || '{}'); if
 const save = () => { try { localStorage.setItem('cloverpatch.site', JSON.stringify({ style: P.style, light: P.light })); } catch (e) {} };
 let onState = () => {};
 class DCLogic { constructor(p) { this.props = p; this.state = {}; } setState(s) { Object.assign(this.state, s); onState(); } }
+/* Firefox (and browsers built on it, like Zen) draws a 2D canvas on the processor, which is far too slow for this
+   much grass on a sharp screen. GLPaint is the small part of the canvas API that the patch uses, drawn by the
+   graphics card instead. Everywhere else, and if the graphics card is not available, the real canvas is used. */
+class GLPaint {
+  static on(canvas) {
+    try {
+      const g = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, failIfMajorPerformanceCaveat: true });
+      return g && g.getParameter(g.MAX_TEXTURE_SIZE) >= 4096 ? new GLPaint(g, canvas) : null;
+    } catch (e) { return null; }
+  }
+  constructor(g, canvas) {
+    this.g = g; this.canvas = canvas; this.made = []; this.N = 23; this.max = 4096;
+    this.data = new Float32Array(this.N * this.max); this.n = 0;
+    const part = (type, src) => { const s = g.createShader(type); g.shaderSource(s, '#version 300 es\nprecision highp float;\n' + src); g.compileShader(s); g.attachShader(p, s); };
+    const p = g.createProgram();
+    // every shape is a box: placed by the transform (tx, ty), with its own coordinates across it (uv)
+    part(g.VERTEX_SHADER, `in vec3 tx, ty; in vec4 box, uv, color, ext; in float kind; uniform vec3 size;
+      out vec2 u; flat out vec4 c, e; flat out float k;
+      void main() {
+        vec2 v = vec2(gl_VertexID & 1, gl_VertexID >> 1); vec3 q = vec3(box.xy + v * box.zw, 1.);
+        u = uv.xy + v * uv.zw; c = color; e = ext; k = kind;
+        gl_Position = vec4((vec2(dot(tx, q), dot(ty, q)) / size.xy * 2. - 1.) * vec2(1., size.z), 0., 1.);
+      }`);
+    part(g.FRAGMENT_SHADER, `in vec2 u; flat in vec4 c, e; flat in float k; uniform sampler2D atlas, sheet; out vec4 o;
+      vec2 erf(vec2 x) { vec2 s = sign(x), a = abs(x); x = 1. + (.278393 + (.230389 + .078108 * a * a) * a) * a; x *= x; return s - s / (x * x); }
+      // a rounded box with blurred edges: exact across, added up in steps down. e = half its size, the blur, the corner
+      float soft(vec2 p) {
+        vec2 h = e.xy; float s = e.z, r = e.w, v = 0.;
+        if (all(lessThan(abs(p), h - r - 3. * s))) return 1.;
+        float a = clamp(-3. * s, p.y - h.y, p.y + h.y), b = clamp(3. * s, p.y - h.y, p.y + h.y), st = (b - a) / 8.;
+        for (int i = 0; i < 8; i++) {
+          float y = a + st * (float(i) + .5), d = min(h.y - r - abs(p.y - y), 0.), w = h.x - r + sqrt(max(0., r * r - d * d));
+          vec2 x = .5 + .5 * erf((p.x + vec2(-w, w)) * (.70710678 / s));
+          v += (x.y - x.x) * exp(-y * y / (2. * s * s)) / (2.5066283 * s) * st;
+        }
+        return v;
+      }
+      void main() {
+        float r = length(u), edge = fwidth(r);
+        if (k < .5) o = textureLod(atlas, u, e.x) * c.a;
+        else if (k < 1.5) o = texture(sheet, u) * c.a;
+        else o = vec4(c.rgb, 1.) * c.a * (k < 2.5 ? max(0., 1. - r) : k < 3.5 ? clamp(.5 + (1. - r) / max(edge, 1e-4), 0., 1.) : k < 4.5 ? 1. : soft(u));
+      }`);
+    g.linkProgram(p);
+    if (!g.getProgramParameter(p, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(p) || 'link');
+    g.useProgram(p);
+    g.uniform1i(g.getUniformLocation(p, 'atlas'), 0); g.uniform1i(g.getUniformLocation(p, 'sheet'), 1);
+    this.size = g.getUniformLocation(p, 'size');
+    g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer());
+    let at = 0;
+    for (const [name, n] of [['tx', 3], ['ty', 3], ['box', 4], ['uv', 4], ['color', 4], ['ext', 4], ['kind', 1]]) {
+      const l = g.getAttribLocation(p, name);
+      g.enableVertexAttribArray(l); g.vertexAttribPointer(l, n, g.FLOAT, false, this.N * 4, at * 4); g.vertexAttribDivisor(l, 1); at += n;
+    }
+    g.enable(g.BLEND); g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  }
+  // start over for a new patch of this size
+  reset(w, h) {
+    const g = this.g;
+    this.n = 0; this.to = this.sheet = this.clip = this.mode = undefined;
+    for (const m of this.made) { g.deleteTexture(m.tex); if (m.fbo) g.deleteFramebuffer(m.fbo); }
+    this.made = [];
+    if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
+    this.screen = new GLContext(this, { width: w, height: h, fbo: null });
+    // all the sprites live in one big texture, so thousands can be drawn at once
+    this.slots = new Map(); this.ax = this.ay = this.row = 0; this.fresh = false;
+    this.atlas = this.texture(4096, 2048, 5, g.LINEAR_MIPMAP_LINEAR, g.LINEAR);
+    g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, this.atlas.tex);
+  }
+  texture(width, height, levels, min, mag) {
+    const g = this.g, m = { width, height, tex: g.createTexture() };
+    g.activeTexture(g.TEXTURE1); g.bindTexture(g.TEXTURE_2D, m.tex); this.sheet = m;
+    g.texStorage2D(g.TEXTURE_2D, levels, g.RGBA8, width, height);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, min); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, mag);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
+    this.made.push(m);
+    return m;
+  }
+  // a finished picture, copied over from a canvas
+  picture(c) {
+    this.flush();
+    const g = this.g, m = this.texture(c.width, c.height, 1, g.NEAREST, g.NEAREST);
+    g.texSubImage2D(g.TEXTURE_2D, 0, 0, 0, g.RGBA, g.UNSIGNED_BYTE, c);
+    return m;
+  }
+  // a picture that can be drawn on, through its ctx
+  sheetFor(w, h) {
+    this.flush();
+    const g = this.g, m = this.texture(w, h, 1, g.NEAREST, g.NEAREST);
+    m.fbo = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, m.fbo); this.to = undefined;
+    g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, m.tex, 0);
+    m.ctx = new GLContext(this, m);
+    return m;
+  }
+  slot(c) {
+    let s = this.slots.get(c);
+    if (s) return s;
+    const g = this.g, A = this.atlas;
+    if (this.ax + c.width > A.width) { this.ax = 0; this.ay += this.row; this.row = 0; }
+    if (this.ay + c.height > A.height) throw new Error('too many sprites');
+    s = { u: this.ax / A.width, v: this.ay / A.height, w: c.width / A.width, h: c.height / A.height, size: c.width };
+    g.activeTexture(g.TEXTURE0); g.texSubImage2D(g.TEXTURE_2D, 0, this.ax, this.ay, g.RGBA, g.UNSIGNED_BYTE, c);
+    this.ax += c.width + 2; this.row = Math.max(this.row, c.height + 2); this.fresh = true;
+    this.slots.set(c, s);
+    return s;
+  }
+  // add one box; whatever is waiting is drawn first if it goes elsewhere, or mixes differently
+  add(x, kind, sheet, bx, by, bw, bh, u, v, uw, vh, r, g, b, a, e0, e1, e2, e3) {
+    if (this.n === this.max || this.to !== x.to || this.clip !== x.clipped || this.mode !== x.globalCompositeOperation || (sheet && this.sheet !== sheet)) this.turnTo(x, sheet);
+    const D = this.data; let i = this.n++ * this.N;
+    D[i++] = x.a; D[i++] = x.c; D[i++] = x.e; D[i++] = x.b; D[i++] = x.d; D[i++] = x.f;
+    D[i++] = bx; D[i++] = by; D[i++] = bw; D[i++] = bh; D[i++] = u; D[i++] = v; D[i++] = uw; D[i++] = vh;
+    D[i++] = r; D[i++] = g; D[i++] = b; D[i++] = a; D[i++] = e0; D[i++] = e1; D[i++] = e2; D[i++] = e3; D[i] = kind;
+  }
+  turnTo(x, sheet) {
+    const g = this.g;
+    this.flush();
+    if (this.to !== x.to) {
+      this.to = x.to; g.bindFramebuffer(g.FRAMEBUFFER, x.to.fbo); g.viewport(0, 0, x.to.width, x.to.height);
+      g.uniform3f(this.size, x.to.width, x.to.height, x.to.fbo ? 1 : -1);
+      if (this.sheet === x.to) { this.sheet = null; g.activeTexture(g.TEXTURE1); g.bindTexture(g.TEXTURE_2D, null); } // never read from what is being drawn on
+    }
+    if (sheet && this.sheet !== sheet) { this.sheet = sheet; g.activeTexture(g.TEXTURE1); g.bindTexture(g.TEXTURE_2D, sheet.tex); }
+    if (this.clip !== x.clipped) { this.clip = x.clipped; if (x.clipped) { g.enable(g.SCISSOR_TEST); g.scissor(...x.clipped); } else g.disable(g.SCISSOR_TEST); }
+    if (this.mode !== x.globalCompositeOperation) {
+      this.mode = x.globalCompositeOperation;
+      if (this.mode === 'screen') g.blendFunc(g.ONE, g.ONE_MINUS_SRC_COLOR); else if (this.mode === 'multiply') g.blendFunc(g.DST_COLOR, g.ONE_MINUS_SRC_ALPHA); else g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA);
+    }
+  }
+  flush() {
+    if (!this.n) return;
+    const g = this.g;
+    if (this.fresh) { this.fresh = false; g.activeTexture(g.TEXTURE0); g.generateMipmap(g.TEXTURE_2D); }
+    g.bufferData(g.ARRAY_BUFFER, this.data.subarray(0, this.n * this.N), g.STREAM_DRAW);
+    g.drawArraysInstanced(g.TRIANGLE_STRIP, 0, 4, this.n); this.n = 0;
+  }
+}
+class GLContext {
+  constructor(card, to) { this.card = card; this.to = to; this.clipped = null; this.kept = []; this.globalAlpha = 1; this.globalCompositeOperation = 'source-over'; this.setTransform(1, 0, 0, 1, 0, 0); }
+  save() { this.kept.push([this.a, this.b, this.c, this.d, this.e, this.f, this.globalAlpha, this.clipped]); }
+  restore() { [this.a, this.b, this.c, this.d, this.e, this.f, this.globalAlpha, this.clipped] = this.kept.pop(); }
+  setTransform(a, b, c, d, e, f) { this.a = a; this.b = b; this.c = c; this.d = d; this.e = e; this.f = f; }
+  translate(x, y) { this.e += this.a * x + this.c * y; this.f += this.b * x + this.d * y; }
+  rotate(r) { const { a, b, c, d } = this, k = Math.cos(r), s = Math.sin(r); this.a = a * k + c * s; this.b = b * k + d * s; this.c = c * k - a * s; this.d = d * k - b * s; }
+  rgba(s) { const v = s.match(/[\d.]+/g); return [v[0] / 255, v[1] / 255, v[2] / 255, (v[3] ?? 1) * this.globalAlpha]; } // rgb() and rgba() only
+  drawImage(m, ...r) {
+    const [sx, sy, sw, sh, x, y, w, h] = r.length === 8 ? r : [0, 0, m.width, m.height, r[0], r[1], r[2] ?? m.width, r[3] ?? m.height];
+    if (m.tex) return this.card.add(this, 1, m, x, y, w, h, sx / m.width, sy / m.height, sw / m.width, sh / m.height, 0, 0, 0, this.globalAlpha, 0, 0, 0, 0);
+    // sprites are always drawn whole; a smaller copy is picked for the small ones, so they do not shimmer
+    const s = this.card.slot(m), lod = Math.max(0, Math.log2(s.size / (w * Math.hypot(this.a, this.b))) - 0.5);
+    this.card.add(this, 0, null, x, y, w, h, s.u, s.v, s.w, s.h, 0, 0, 0, this.globalAlpha, lod, 0, 0, 0);
+  }
+  createRadialGradient(x, y, r0, x1, y1, r) { return { x, y, r, addColorStop(k, c) { if (!k) this.color = c; } }; } // always fades out to nothing
+  fillRect(x, y, w, h) {
+    const f = this.fillStyle, c = this.rgba(f.color || f);
+    if (f.color) this.card.add(this, 2, null, x, y, w, h, (x - f.x) / f.r, (y - f.y) / f.r, w / f.r, h / f.r, ...c, 0, 0, 0, 0);
+    else this.card.add(this, 4, null, x, y, w, h, 0, 0, 0, 0, ...c, 0, 0, 0, 0);
+  }
+  beginPath() { this.path = null; }
+  rect(x, y, w, h) { this.path = [x, y, w, h]; }
+  clip() { const [x, y, w, h] = this.path, X = Math.round(this.a * x + this.e), Y = Math.round(this.d * y + this.f); this.clipped = [X, Y, Math.round(this.a * (x + w) + this.e) - X, Math.round(this.d * (y + h) + this.f) - Y]; }
+  ellipse(x, y, rx, ry, turn) { this.path = [x, y, rx, ry, turn]; }
+  arc(x, y, r) { this.path = [x, y, r, r, 0]; }
+  moveTo(x, y) { this.path = [x, y]; }
+  lineTo(x, y) { this.path.push(x, y); }
+  fill(style = this.fillStyle) {
+    const [x, y, rx, ry, turn] = this.path, m = 1 / Math.hypot(this.a, this.b), { a, b, c, d, e, f } = this;
+    this.translate(x, y); if (turn) this.rotate(turn);
+    this.card.add(this, 3, null, -rx - m, -ry - m, 2 * (rx + m), 2 * (ry + m), -1 - m / rx, -1 - m / ry, 2 + 2 * m / rx, 2 + 2 * m / ry, ...this.rgba(style), 0, 0, 0, 0);
+    this.setTransform(a, b, c, d, e, f);
+  }
+  stroke() { // a single short line: a very thin ellipse
+    const [x0, y0, x1, y1] = this.path;
+    this.path = [(x0 + x1) / 2, (y0 + y1) / 2, Math.hypot(x1 - x0, y1 - y0) / 2, this.lineWidth * 0.55, Math.atan2(y1 - y0, x1 - x0)];
+    this.fill(this.strokeStyle);
+  }
+  softBox(x, y, w, h, corner, blur, color) { const m = 3 * blur, X = w / 2 + m, Y = h / 2 + m; this.card.add(this, 5, null, x - m, y - m, 2 * X, 2 * Y, -X, -Y, 2 * X, 2 * Y, ...this.rgba(color), w / 2, h / 2, blur, corner); }
+}
 class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -861,7 +1040,14 @@ class Component extends DCLogic {
     const d = Math.min(2, Math.max(1, (window.devicePixelRatio || 1) * (this.fit || 1)));
     this.dpr = d;
     this.canvas.width = 1440 * d; this.canvas.height = 900 * d;
-    this.ctx = this.canvas.getContext('2d');
+    if (this.glCanvas && !this.card) {
+      this.card = GLPaint.on(this.glCanvas);
+      if (!this.card) this.glCanvas = null;
+      else this.glCanvas.addEventListener('webglcontextlost', () => { this.glCanvas.hidden = true; this.card = this.glCanvas = null; this.build(); }, { once: true });
+    }
+    const card = this.card;
+    if (card) { card.reset(this.canvas.width, this.canvas.height); this.glCanvas.hidden = false; }
+    this.ctx = card ? card.screen : this.canvas.getContext('2d');
     // smaller clovers: more of them, so the patch stays as full
     const sz = Math.min(1, Math.max(0.6, (this.props.size ?? 100) / 100));
     const dens = (this.props.density ?? 100) / 100 / (sz * sz);
@@ -897,8 +1083,8 @@ class Component extends DCLogic {
     this.flowerSpr = ['white', 'pink', 'daisy'].map((kind) => this.styledFlower(kind, sk, r));
     const fshd = this.softShadow(96);
 
-    const base = document.createElement('canvas'); base.width = 1440 * d; base.height = 900 * d;
-    const b = base.getContext('2d'); b.scale(d, d);
+    let base = document.createElement('canvas'); base.width = 1440 * d; base.height = 900 * d;
+    let b = base.getContext('2d'); b.scale(d, d);
     if (sk === 'illus') {
       b.fillStyle = '#3a5c27'; b.fillRect(0, 0, 1440, 900);
       for (let i = 0; i < 2600; i++) {
@@ -910,7 +1096,10 @@ class Component extends DCLogic {
     const nDeep = Math.round(1150 * dens);
     const touch = !!this.props.undergrowth, blos = [];
     this.deep = null;
-    if (touch) {
+    if (touch && card) {
+      this.ground = card.picture(base);
+      base = card.sheetFor(base.width, base.height); b = base.ctx; b.drawImage(this.ground, 0, 0);
+    } else if (touch) {
       const ground = document.createElement('canvas'); ground.width = base.width; ground.height = base.height;
       ground.getContext('2d').drawImage(base, 0, 0);
       this.ground = ground;
@@ -930,7 +1119,7 @@ class Component extends DCLogic {
       }
       b.globalAlpha = 1;
     }
-    this.base = base;
+    this.base = card && !touch ? card.picture(base) : base;
 
     const obj = (v, x, y, s) => Object.assign({ x, y, s, p: 0, lx: 0, ly: 0, tx: 0, ty: 0, ox: 0, oy: 0, ovx: 0, ovy: 0, ra: 0, rv: 0, shedT: -9, bloom: 0, hold: 0, pmax: 0, bounce: 0, v: 0, ft: 0, fl: 0, rate: 0.6 + r() * 0.8, stiff: 0.6 + r() * 0.8, shadeVar: 0.8 + r() * 0.4 }, v);
     const mid = [], top = [], flowers = [];
@@ -992,8 +1181,10 @@ class Component extends DCLogic {
     const near = (f) => Math.hypot(f.x - lucky.x, f.y - lucky.y) < lucky.s * 0.9 + f.s;
     this.crown = [lucky].concat(flowers.filter(near));
     this.over = mid.concat(top.filter((o) => o !== lucky), flowers.filter((f) => !near(f)));
-    const layer = document.createElement('canvas'); layer.width = base.width; layer.height = base.height;
-    this.layer = layer; this.lctx = layer.getContext('2d', { alpha: false });
+    const layer = card ? card.sheetFor(base.width, base.height) : document.createElement('canvas');
+    if (!card) { layer.width = base.width; layer.height = base.height; }
+    this.layer = layer; this.lctx = card ? layer.ctx : layer.getContext('2d', { alpha: false });
+    if (card) for (const o of deep.concat(mid, top, flowers)) for (const c of [o.spr, o.under, o.sil, o.shd]) if (c) card.slot(c); // ready before they are first needed
     this.Q = 48; this.qc = 30; this.qr = 19; this.strip = 0;
     this.stale = new Uint8Array(this.qc * this.qr).fill(1); this.whole = true;
 
@@ -1225,6 +1416,7 @@ class Component extends DCLogic {
     });
   }
   winShadow(ctx, w, d, color, blur, ox, oy) {
+    if (ctx.softBox) return ctx.softBox((w.x + ox) * d, (w.y + oy) * d, w.w * d, w.h * d, 12 * d, blur * d / 2, color);
     ctx.save();
     const off = Math.round((w.x + w.w + 200) * d);
     ctx.shadowColor = color; ctx.shadowBlur = blur * d;
@@ -1596,6 +1788,7 @@ class Component extends DCLogic {
       ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2); ctx.fill();
     }
     ctx.globalCompositeOperation = 'source-over';
+    if (this.card) this.card.flush();
   }
 
   renderVals() {
@@ -1624,7 +1817,7 @@ let fit = { s: 1, l: 0, t: 0 };
 function sizeStage() {
   const vw = innerWidth, vh = innerHeight, s = Math.max(vw / 1440, vh / 900);
   fit = { s, l: (vw - 1440 * s) / 2, t: (vh - 900 * s) / 2 };
-  Object.assign(cv.style, { width: 1440 * s + 'px', height: 900 * s + 'px', left: fit.l + 'px', top: fit.t + 'px' });
+  for (const c of [cv, $('#glcv')]) Object.assign(c.style, { width: 1440 * s + 'px', height: 900 * s + 'px', left: fit.l + 'px', top: fit.t + 'px' });
   document.documentElement.style.setProperty('--u', Math.max(0.72, Math.min(1.15, vw / 1440, vh / 900)).toFixed(3));
   document.body.classList.toggle('compact', lay() === LAYOUTS.tall);
 }
@@ -1670,6 +1863,7 @@ const clamp = (w) => { w.x = Math.max(60 - w.w, Math.min(innerWidth - 60, w.x));
 sizeStage();
 const comp = new Component(P);
 comp.fit = fit.s;
+if (CSS.supports('-moz-appearance', 'none')) comp.glCanvas = $('#glcv'); // only Firefox needs it
 comp.state.wins = [];
 comp.state.found = true; // the four-leaf clover glows from the start
 function paintLight() { const L = comp.lights()[P.light]; $('#haze').style.background = L.haze; $('#haze').style.opacity = 0; $('#tint').style.background = L.tint; }
