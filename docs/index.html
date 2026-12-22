@@ -986,6 +986,17 @@ class Component extends DCLogic {
       this.deep = deep;
     }
 
+    // the clovers and flowers over the bottom layer are kept as a picture too (see paintPatch)
+    for (const o of mid.concat(top, flowers)) { o.q = {}; this.poseOver(o, 0); }
+    // the four-leaf clover never stops glowing, so it and the flowers over it are drawn fresh every frame instead
+    const near = (f) => Math.hypot(f.x - lucky.x, f.y - lucky.y) < lucky.s * 0.9 + f.s;
+    this.crown = [lucky].concat(flowers.filter(near));
+    this.over = mid.concat(top.filter((o) => o !== lucky), flowers.filter((f) => !near(f)));
+    const layer = document.createElement('canvas'); layer.width = base.width; layer.height = base.height;
+    this.layer = layer; this.lctx = layer.getContext('2d', { alpha: false });
+    this.Q = 48; this.qc = 30; this.qr = 19; this.strip = 0;
+    this.stale = new Uint8Array(this.qc * this.qr).fill(1); this.whole = true;
+
     this.C = 48; this.cols = Math.ceil(1600 / this.C);
     this.grid = [];
     deep.concat(mid, top, flowers).forEach((o) => {
@@ -1280,6 +1291,7 @@ class Component extends DCLogic {
       if (n++ >= 24) break;
       this.dirty.delete(k);
       const tx = (k % this.tc) * T, ty = Math.floor(k / this.tc) * T;
+      this.markStale(tx, ty, tx + T, ty + T);
       b.save();
       b.setTransform(d, 0, 0, d, 0, 0); b.beginPath(); b.rect(tx, ty, T, T); b.clip();
       b.setTransform(1, 0, 0, 1, 0, 0); b.globalAlpha = 1;
@@ -1335,14 +1347,83 @@ class Component extends DCLogic {
       if (Math.abs(o.ra) < 0.002 && Math.abs(o.rv) < 0.02) o.ra = o.rv = 0;
     }
   }
-  drawObj(ctx, o, d, t, dt, mem) {
-    this.stepObj(o, t, dt, mem);
-    const pc = Math.min(1, o.p), p = pc * pc * (3 - 2 * pc) + Math.max(0, o.p - 1);
+  // where a clover is and how it lies, all but the breeze
+  poseOver(o, t) {
+    const q = o.q, pc = Math.min(1, o.p), p = pc * pc * (3 - 2 * pc) + Math.max(0, o.p - 1);
     let bump = 0;
     if (o.bounce) {
       const bt = t - o.bounce;
       if (bt > 1.4) o.bounce = 0; else bump = 0.1 * Math.sin(bt * 12) * Math.exp(-bt * 3.2);
     }
+    q.p = p; q.sc = o.s * (o.flower ? 1 - 0.35 * p : 1 - 0.26 * p) * (1 + bump);
+    q.X = o.x + o.lx * 11 * this.sz * p + o.ox; q.Y = o.y + o.ly * 11 * this.sz * p + o.oy;
+    q.ang = (o.lx * 0.25 - o.ly * 0.1) * p + bump * 0.8 + o.ra;
+    q.bl = o.bloom ? this.backOut(Math.min(1, (t - o.bloom) / 0.5)) : 0;
+    q.R = q.sc * 0.56 + 9; // how far it reaches, with its shadow and the breeze
+    return q;
+  }
+  markStale(x0, y0, x1, y1) {
+    const Q = this.Q, a = Math.max(0, Math.floor(x0 / Q)), b = Math.min(this.qc, Math.ceil(x1 / Q));
+    const c = Math.max(0, Math.floor(y0 / Q)), e = Math.min(this.qr, Math.ceil(y1 / Q));
+    for (let y = c; y < e; y++) for (let x = a; x < b; x++) this.stale[y * this.qc + x] = 1;
+  }
+  // Repaints the parts of the picture that changed. What moves quickly is repainted straight away; the breeze
+  // and the grass slowly recovering move a small part of a pixel a frame, so they are caught up a strip at a time.
+  paintPatch(t, dt, mem) {
+    const { Q, qc, qr, stale, over, lctx: c, dpr: d } = this, STRIPS = 6;
+    for (const o of over) {
+      this.stepObj(o, t, dt, mem);
+      const still = o.p <= 0 && !o.ox && !o.oy && !o.ra && !o.bounce && !o.bloom, q = o.q;
+      if (still && q.still) continue;
+      q.still = still;
+      const { X, Y, R, sc, ang, p, bl } = q;
+      this.poseOver(o, t);
+      const moved = Math.abs(q.X - X) + Math.abs(q.Y - Y) + Math.abs(q.sc - sc) + Math.abs(q.p - p) * 12 + (Math.abs(q.ang - ang) + Math.abs(q.bl - bl)) * o.s * 0.5;
+      if (moved > dt * 3) { this.markStale(X - R, Y - R, X + R, Y + R); this.markStale(q.X - q.R, q.Y - q.R, q.X + q.R, q.Y + q.R); }
+    }
+    stale.fill(1, Math.floor(this.strip * qr / STRIPS) * qc, Math.floor((this.strip + 1) * qr / STRIPS) * qc);
+    this.strip = (this.strip + 1) % STRIPS;
+
+    // grass under a window that has landed, or off the screen, stays stale until it can be seen again
+    // (but the first time all of it is painted, so there is always grass there to uncover)
+    const v = this.view || { x0: 0, y0: 0, x1: 1440, y1: 900 };
+    const lids = this.state.wins.filter((w) => w.solid && (this.lift[w.id] || 0) < 0.02);
+    const seen = (x, y) => {
+      if (this.whole) return true;
+      const x0 = x * Q, y0 = y * Q, x1 = x0 + Q, y1 = y0 + Q;
+      if (x1 <= v.x0 || x0 >= v.x1 || y1 <= v.y0 || y0 >= v.y1) return false;
+      return !lids.some((w) => x0 > w.x + 8 && x1 < w.x + w.w - 8 && y0 > w.y + 8 && y1 < w.y + w.h - 8);
+    };
+    // gather the stale squares into as few boxes as possible: runs along a row, joined to the same run above
+    const boxes = [];
+    let above = [];
+    for (let y = 0; y < qr; y++) {
+      const row = [];
+      for (let x = 0; x < qc; x++) {
+        const x0 = x;
+        while (x < qc && stale[y * qc + x] && seen(x, y)) stale[y * qc + x++] = 0;
+        if (x === x0) continue;
+        let box = above.find((r) => r[0] === x0 && r[2] === x);
+        if (box) box[3] = y + 1; else boxes.push(box = [x0, y, x, y + 1]);
+        row.push(box);
+      }
+      above = row;
+    }
+    this.whole = false;
+    // the edges fall on whole pixels, so the boxes meet without a seam
+    const px = (k, max) => Math.min(max, Math.round(k * Q * d)), W = this.layer.width, H = this.layer.height;
+    for (const [a, b, e, f] of boxes) {
+      const x0 = px(a, W), y0 = px(b, H), w = px(e, W) - x0, h = px(f, H) - y0;
+      c.save();
+      c.setTransform(1, 0, 0, 1, 0, 0); c.beginPath(); c.rect(x0, y0, w, h); c.clip();
+      c.globalAlpha = 1; c.drawImage(this.base, x0, y0, w, h, x0, y0, w, h);
+      const l = a * Q - 1, u = b * Q - 1, r = e * Q + 1, n = f * Q + 1;
+      for (const o of over) { const q = o.q; if (q.X + q.R > l && q.X - q.R < r && q.Y + q.R > u && q.Y - q.R < n) this.drawObj(c, o, d, t); }
+      c.restore();
+    }
+  }
+  drawObj(ctx, o, d, t) {
+    const q = o.q, p = q.p, sc = q.sc;
     if (o.lucky && this.state.found) {
       ctx.setTransform(d, 0, 0, d, 0, 0);
       const rr = o.s * 0.9, a = 0.5 + 0.15 * Math.sin(t * 2);
@@ -1351,9 +1432,7 @@ class Component extends DCLogic {
       ctx.fillStyle = g; ctx.fillRect(o.x - rr, o.y - rr, rr * 2, rr * 2);
     }
     const w = this.wind(o.x, o.y, t) * (1 - 0.8 * p);
-    const sc = o.s * (o.flower ? 1 - 0.35 * p : 1 - 0.26 * p) * (1 + bump);
-    const X = o.x + w * 30 + o.lx * 11 * this.sz * p + o.ox, Y = o.y + o.ly * 11 * this.sz * p + o.oy;
-    const ang = w + (o.lx * 0.25 - o.ly * 0.1) * p + bump * 0.8 + o.ra;
+    const X = q.X + w * 30, Y = q.Y, ang = w + q.ang;
     const cs = Math.cos(ang) * d, sn = Math.sin(ang) * d;
     if (o.shd) {
       const so = 1 - 0.85 * p;
@@ -1381,7 +1460,7 @@ class Component extends DCLogic {
       ctx.globalAlpha = Math.min(0.3, 0.12 * p * (this.silA ?? 1)); ctx.drawImage(o.sil, -sc / 2, -sc / 2, sc, sc);
     } else if (o.sil && p > 0.01) { ctx.globalAlpha = Math.min(0.85, 0.62 * p * o.shadeVar * (this.silA ?? 1)); ctx.drawImage(o.sil, -sc / 2, -sc / 2, sc, sc); }
     if (o.bloom) {
-      const k = this.backOut(Math.min(1, (t - o.bloom) / 0.5)), fs = o.s * 0.5 * k;
+      const fs = o.s * 0.5 * q.bl;
       ctx.globalAlpha = 0.5; ctx.drawImage(this.flowerSpr[0], -fs / 2 + 2, -fs / 2 + 3, fs, fs);
       ctx.globalAlpha = 1; ctx.drawImage(this.flowerSpr[0], -fs / 2, -fs / 2, fs, fs);
     }
@@ -1416,12 +1495,11 @@ class Component extends DCLogic {
     });
 
     if (this.deep) this.updateDeep(t, dt, mem);
+    this.paintPatch(t, dt, mem);
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(this.base, 0, 0);
-    for (const o of this.mid) this.drawObj(ctx, o, d, t, dt, mem);
-    for (const o of this.top) this.drawObj(ctx, o, d, t, dt, mem);
-    for (const o of this.flowers) this.drawObj(ctx, o, d, t, dt, mem);
+    ctx.drawImage(this.layer, 0, 0);
+    for (const o of this.crown) { this.stepObj(o, t, dt, mem); this.poseOver(o, t); this.drawObj(ctx, o, d, t); }
     const fade = Math.max(0, (this.props.haze ?? 0.5) - 0.5) * 0.24;
     if (fade > 0.001) {
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'screen';
@@ -1693,6 +1771,7 @@ function setDown(w, delay) {
   w.open = true; w.el.hidden = false; front(w);
   w.el.classList.remove('enter'); void w.el.offsetWidth; w.el.style.animationDelay = delay + 'ms'; w.el.classList.add('enter');
   setTimeout(() => { comp.lift[w.id] = 1; }, delay + 140);
+  setTimeout(() => { w.solid = true; }, delay + 600); // once it has faded in, it hides the grass under it
 }
 const putBack = () => wins.forEach((w, i) => { if (w.moved) { home(w); setTimeout(() => { comp.lift[w.id] = 1; }, i * 90); } });
 addEventListener('resize', () => { sizeStage(); placeWord(); wins.forEach((w) => { if (w.moved) { clamp(w); put(w); } else home(w); }); hideDl(); closeMenus(); placeRing(); });
@@ -1704,8 +1783,10 @@ comp.frame = (dt) => {
   if (paused) return;
   comp.state.wins = wins.filter((w) => w.open).map((w) => {
     const r = w.el.getBoundingClientRect(), p = toWorld(r.left, r.top);
-    return { id: w.id, x: p.x, y: p.y, w: r.width / fit.s, h: r.height / fit.s };
+    return { id: w.id, x: p.x, y: p.y, w: r.width / fit.s, h: r.height / fit.s, solid: w.solid };
   });
+  const a = toWorld(0, 0), b = toWorld(innerWidth, innerHeight);
+  comp.view = { x0: a.x, y0: a.y, x1: b.x, y1: b.y };
   baseFrame(dt);
 };
 const basePress = comp.pressAt.bind(comp);
